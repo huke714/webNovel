@@ -1,0 +1,274 @@
+import uuid
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import get_current_user
+from app.database import get_db
+from app.models import Book, Chapter, User, Volume, WorldSetting
+from app.services.training import TrainingService
+from webnovel_prompts import render_template
+from webnovel_shared.constants import TaskType
+from webnovel_shared.schemas import (
+    BookCreate,
+    BookOut,
+    BookUpdate,
+    NarrativeLogicOut,
+    StyleBootstrapRequest,
+    StyleProfileOut,
+    WorldSettingOut,
+)
+from app.services.outline_manage import purge_book_for_delete
+from app.services.narrative_logic import (
+    ensure_narrative_logic,
+    format_narrative_logic_text,
+    get_stored_logic,
+    study_narrative_logic,
+    save_narrative_logic,
+)
+from sqlalchemy.exc import IntegrityError
+from webnovel_model_router import ModelRouter
+from app.config import get_settings
+import json
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/books", tags=["books"])
+
+
+@router.post("", response_model=BookOut)
+async def create_book(
+    body: BookCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = Book(
+        user_id=user.id,
+        title=body.title,
+        genre=body.genre,
+        target_words=body.target_words,
+        logline=body.logline,
+    )
+    db.add(book)
+    await db.flush()
+    vol = Volume(book_id=book.id, title="第一卷", order_index=0)
+    db.add(vol)
+    await db.flush()
+    ch = Chapter(
+        book_id=book.id,
+        volume_id=vol.id,
+        order_index=1,
+        title="第一章",
+        outline_snapshot={
+            "core_events": ["开篇引入主角"],
+            "shuangdian_type": "实力展示",
+            "emotion_curve": ["压抑", "爆发"],
+            "target_words": 3000,
+        },
+    )
+    db.add(ch)
+    return _book_out(book)
+
+
+@router.get("", response_model=list[BookOut])
+async def list_books(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Book).where(Book.user_id == user.id).order_by(Book.created_at.desc()))
+    return [_book_out(b) for b in result.scalars().all()]
+
+
+@router.get("/{book_id}", response_model=BookOut)
+async def get_book(book_id: uuid.UUID, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    book = await _get_book(db, book_id, user.id)
+    return _book_out(book)
+
+
+@router.patch("/{book_id}", response_model=BookOut)
+async def update_book(
+    book_id: uuid.UUID,
+    body: BookUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(book, field, value)
+    await db.flush()
+    return _book_out(book)
+
+
+@router.delete("/{book_id}", status_code=204)
+async def delete_book(
+    book_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    try:
+        await purge_book_for_delete(db, book_id)
+        await db.execute(delete(Book).where(Book.id == book.id))
+    except IntegrityError as e:
+        await db.rollback()
+        logger.warning("delete_book integrity error book_id=%s: %s", book_id, e)
+        raise HTTPException(
+            status_code=409,
+            detail="无法删除该书籍，仍存在关联数据，请稍后重试或联系支持",
+        ) from e
+    except Exception as e:
+        await db.rollback()
+        logger.exception("delete_book failed book_id=%s", book_id)
+        raise HTTPException(
+            status_code=500,
+            detail=f"删除书籍失败：{e}",
+        ) from e
+    return Response(status_code=204)
+
+
+@router.post("/{book_id}/style/bootstrap", response_model=StyleProfileOut)
+async def style_bootstrap(
+    book_id: uuid.UUID,
+    body: StyleBootstrapRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_book(db, book_id, user.id)
+    svc = TrainingService(db)
+    profile = await svc.bootstrap_style(book_id, body.fragments)
+    return StyleProfileOut(
+        id=profile.id,
+        book_id=profile.book_id,
+        constraints=profile.constraints,
+        few_shot_ids=profile.few_shot_ids or [],
+    )
+
+
+@router.get("/{book_id}/narrative-logic", response_model=NarrativeLogicOut)
+async def get_narrative_logic(
+    book_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    logic = get_stored_logic(book)
+    meta = book.metadata_ or {}
+    return NarrativeLogicOut(
+        studied=logic is not None,
+        studied_at=meta.get("narrative_logic_studied_at"),
+        logic=logic or {},
+    )
+
+
+@router.post("/{book_id}/narrative-logic/study", response_model=NarrativeLogicOut)
+async def study_narrative_logic_endpoint(
+    book_id: uuid.UUID,
+    force: bool = Query(False, description="为 true 时重新学习并覆盖已有逻辑观"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    try:
+        if force:
+            logic = await study_narrative_logic(db, book)
+            await save_narrative_logic(db, book, logic)
+        else:
+            logic = await ensure_narrative_logic(db, book)
+    except Exception as e:
+        raise HTTPException(502, detail=f"叙事逻辑观学习失败：{e}") from e
+    meta = book.metadata_ or {}
+    return NarrativeLogicOut(
+        studied=True,
+        studied_at=meta.get("narrative_logic_studied_at"),
+        logic=logic,
+    )
+
+
+@router.post("/{book_id}/world/generate", response_model=WorldSettingOut)
+async def generate_world(
+    book_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    try:
+        logic = await ensure_narrative_logic(db, book)
+    except Exception as e:
+        raise HTTPException(502, detail=f"学习参考作品、建立逻辑观失败：{e}") from e
+    settings = get_settings()
+    router = ModelRouter(settings.resolved_model_config_path())
+    prompt = render_template(
+        "world_generate.j2",
+        title=book.title,
+        genre=book.genre,
+        logline=book.logline,
+        narrative_logic_text=format_narrative_logic_text(logic),
+    )
+    resp = await router.complete(
+        TaskType.WORLD_GENERATE,
+        [{"role": "user", "content": prompt}],
+        response_format={"type": "json_object"},
+    )
+    data = json.loads(resp.content)
+    result = await db.execute(select(WorldSetting).where(WorldSetting.book_id == book_id))
+    ws = result.scalar_one_or_none()
+    if ws:
+        ws.era_background = data.get("era_background", "")
+        ws.power_system = data.get("power_system", {})
+        ws.factions = data.get("factions", [])
+        ws.key_rules = data.get("key_rules", [])
+    else:
+        ws = WorldSetting(
+            book_id=book_id,
+            era_background=data.get("era_background", ""),
+            power_system=data.get("power_system", {}),
+            factions=data.get("factions", []),
+            key_rules=data.get("key_rules", []),
+        )
+        db.add(ws)
+    await db.flush()
+    return WorldSettingOut(
+        id=ws.id,
+        book_id=ws.book_id,
+        era_background=ws.era_background,
+        power_system=ws.power_system,
+        factions=ws.factions,
+        key_rules=ws.key_rules,
+    )
+
+
+@router.get("/{book_id}/world", response_model=WorldSettingOut | None)
+async def get_world(book_id: uuid.UUID, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    await _get_book(db, book_id, user.id)
+    result = await db.execute(select(WorldSetting).where(WorldSetting.book_id == book_id))
+    ws = result.scalar_one_or_none()
+    if not ws:
+        return None
+    return WorldSettingOut(
+        id=ws.id,
+        book_id=ws.book_id,
+        era_background=ws.era_background,
+        power_system=ws.power_system,
+        factions=ws.factions,
+        key_rules=ws.key_rules,
+    )
+
+
+async def _get_book(db: AsyncSession, book_id: uuid.UUID, user_id: uuid.UUID) -> Book:
+    result = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user_id))
+    book = result.scalar_one_or_none()
+    if not book:
+        raise HTTPException(404, "Book not found")
+    return book
+
+
+def _book_out(book: Book) -> BookOut:
+    return BookOut(
+        id=book.id,
+        title=book.title,
+        genre=book.genre,
+        target_words=book.target_words,
+        logline=book.logline,
+        metadata=book.metadata_ or {},
+        created_at=book.created_at,
+    )

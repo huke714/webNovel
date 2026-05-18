@@ -1,0 +1,32 @@
+你是网文质量评估专家。根据「好文章标准」对以下章节打分（每项0-10分），并给出简短依据。
+
+评估维度：
+1. 爽点密度：每800字至少1个小爽点
+2. 情绪曲线：压抑-爆发-余韵，持续压抑不超过500字
+3. 人设一致性
+4. 对话有效性
+5. 战斗/冲突描写质量
+6. 结尾钩子
+7. 文风统一
+
+{% if style_constraints %}
+作者风格约束：{{ style_constraints }}
+{% endif %}
+
+{% if character_cards %}
+人物卡：{{ character_cards }}
+{% endif %}
+
+章节正文：
+---
+{{ chapter_text }}
+---
+
+输出 JSON：
+{
+  "overall_score": 0.0,
+  "dimensions": [
+    {"dimension": "shuangdian_density", "score": 0, "details": "", "passed": true}
+  ],
+  "suggestions": ["改进建议1"]
+}

@@ -1,0 +1,16 @@
+# Model routing — dev: cloud APIs; prod: override chapter_generate to vllm
+routes:
+  chapter_generate:
+    primary:
+      provider: deepseek
+      model: deepseek-chat
+    fallback:
+      provider: openai
+      model: gpt-4o-mini
+  outline_expand:
+    primary:
+      provider: deepseek
+      model: deepseek-chat
+    fallback:
+      provider: openai
+      model: gpt-4o-mini

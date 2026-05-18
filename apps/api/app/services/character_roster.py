@@ -1,0 +1,202 @@
+"""人物名册：锁定主角名、关系，减少 AI 写乱."""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models import Book, Character, Chapter, WorldSetting
+from webnovel_model_router import ModelRouter
+from webnovel_shared.constants import TaskType
+
+
+def format_character_roster(characters: list[Character], book: Book | None = None) -> list[dict[str, Any]]:
+    meta = (book.metadata_ or {}) if book else {}
+    protagonist_name = meta.get("protagonist_name") or ""
+    if not protagonist_name and characters:
+        protagonist_name = characters[0].name
+
+    roster: list[dict[str, Any]] = []
+    for i, c in enumerate(characters):
+        is_protagonist = c.name == protagonist_name or (i == 0 and not meta.get("protagonist_name"))
+        relations = c.relations or []
+        rel_text = ""
+        if isinstance(relations, list) and relations:
+            parts = []
+            for r in relations:
+                if isinstance(r, dict):
+                    parts.append(f"{r.get('target', '?')}：{r.get('relation', r.get('type', ''))}")
+                else:
+                    parts.append(str(r))
+            rel_text = "；".join(parts)
+        roster.append(
+            {
+                "id": str(c.id),
+                "name": c.name,
+                "is_protagonist": is_protagonist,
+                "appearance": c.appearance or "",
+                "personality_tags": c.personality_tags or [],
+                "goals": c.goals or "",
+                "golden_finger": c.golden_finger or "",
+                "weaknesses": c.weaknesses or "",
+                "relations_text": rel_text,
+            }
+        )
+    return roster
+
+
+async def build_scene_beats(db: AsyncSession, book_id: uuid.UUID, before_order: int, limit: int = 8) -> list[str]:
+    """已写章节的核心事件，用于避免场景重复。"""
+    result = await db.execute(
+        select(Chapter)
+        .where(Chapter.book_id == book_id, Chapter.order_index < before_order)
+        .order_by(Chapter.order_index.desc())
+        .limit(limit)
+    )
+    chapters = list(reversed(result.scalars().all()))
+    beats: list[str] = []
+    for ch in chapters:
+        outline = ch.outline_snapshot or {}
+        events = outline.get("core_events") or []
+        ev = "；".join(events) if events else (ch.summary or "")[:120]
+        beats.append(f"第{ch.order_index}章《{ch.title or '未命名'}》：{ev}")
+    return beats
+
+
+async def build_recent_openings(
+    db: AsyncSession, book_id: uuid.UUID, before_order: int, limit: int = 6
+) -> list[str]:
+    """已写章节开篇摘录，用于禁止重复同一起手式或烂俗开头。"""
+    result = await db.execute(
+        select(Chapter)
+        .where(
+            Chapter.book_id == book_id,
+            Chapter.order_index < before_order,
+            Chapter.content != "",
+        )
+        .order_by(Chapter.order_index.desc())
+        .limit(limit)
+    )
+    excerpts: list[str] = []
+    for ch in reversed(list(result.scalars().all())):
+        text = (ch.content or "").strip()
+        if not text:
+            continue
+        first_para = text.split("\n\n")[0].strip().replace("\n", " ")
+        if len(first_para) > 150:
+            first_para = first_para[:150] + "…"
+        if first_para:
+            excerpts.append(f"第{ch.order_index}章《{ch.title or '未命名'}》开篇：{first_para}")
+    return excerpts
+
+
+async def ensure_story_cast(db: AsyncSession, book_id: uuid.UUID) -> list[Character]:
+    """若无人设表，从梗概/世界观/已写正文抽取并写入 characters 表。"""
+    result = await db.execute(select(Character).where(Character.book_id == book_id))
+    existing = list(result.scalars().all())
+    if existing:
+        return existing
+
+    book_r = await db.execute(select(Book).where(Book.id == book_id))
+    book = book_r.scalar_one_or_none()
+    if not book:
+        return []
+
+    world_r = await db.execute(select(WorldSetting).where(WorldSetting.book_id == book_id))
+    world = world_r.scalar_one_or_none()
+    ch_r = await db.execute(
+        select(Chapter)
+        .where(Chapter.book_id == book_id, Chapter.content != "")
+        .order_by(Chapter.order_index)
+        .limit(3)
+    )
+    sample_text = "\n".join((c.content or "")[:1500] for c in ch_r.scalars().all())
+
+    settings = get_settings()
+    router = ModelRouter(settings.resolved_model_config_path())
+    prompt = f"""从以下书籍信息抽取主要人物（3-8人），输出 JSON。
+书名：{book.title}
+梗概：{book.logline}
+世界观：{world.era_background if world else ''}
+已写正文片段：
+{sample_text[:4000]}
+
+格式：
+{{"protagonist_name":"主角全名","characters":[{{"name":"姓名","role":"protagonist|supporting|antagonist","goals":"目标","personality_tags":["标签"],"relations":[{{"target":"另一人名","relation":"父子/仇敌/师徒"}}]}}]}}
+protagonist_name 必须与 characters 中 role=protagonist 的 name 一致。姓名一经确定不得另起别名。"""
+    try:
+        resp = await router.complete(
+            TaskType.WORLD_GENERATE,
+            [{"role": "user", "content": prompt}],
+            temperature=0.2,
+            response_format={"type": "json_object"},
+        )
+        data = json.loads(resp.content)
+    except Exception:
+        data = _fallback_cast_from_logline(book.logline)
+
+    protagonist = (data.get("protagonist_name") or "").strip()
+    meta = dict(book.metadata_ or {})
+    if protagonist:
+        meta["protagonist_name"] = protagonist
+        book.metadata_ = meta
+
+    created: list[Character] = []
+    for item in data.get("characters") or []:
+        if not isinstance(item, dict):
+            continue
+        name = (item.get("name") or "").strip()
+        if not name or len(name) > 20:
+            continue
+        c = Character(
+            book_id=book_id,
+            name=name,
+            appearance=item.get("appearance", ""),
+            personality_tags=item.get("personality_tags") or [],
+            goals=item.get("goals", ""),
+            golden_finger=item.get("golden_finger", ""),
+            weaknesses=item.get("weaknesses", ""),
+            relations=item.get("relations") or [],
+        )
+        db.add(c)
+        created.append(c)
+    if created:
+        await db.flush()
+        return created
+
+    name = protagonist or _guess_name_from_logline(book.logline) or "主角"
+    c = Character(book_id=book_id, name=name, goals=book.logline[:200], personality_tags=["待定"])
+    db.add(c)
+    await db.flush()
+    meta["protagonist_name"] = name
+    book.metadata_ = meta
+    return [c]
+
+
+def _fallback_cast_from_logline(logline: str) -> dict[str, Any]:
+    name = _guess_name_from_logline(logline) or "主角"
+    return {
+        "protagonist_name": name,
+        "characters": [
+            {"name": name, "role": "protagonist", "goals": logline, "personality_tags": [], "relations": []},
+        ],
+    }
+
+
+def _guess_name_from_logline(logline: str) -> str:
+    """简单启发：匹配「XXX之YYY」或常见 2-3 字人名。"""
+    if not logline:
+        return ""
+    m = re.search(r"([\u4e00-\u9fff]{2,4})之[\u4e00-\u9fff]{1,4}", logline)
+    if m:
+        return m.group(1)
+    m = re.search(r"([\u4e00-\u9fff]{2,3})(?:踏上|觉醒|重生|穿越|成为)", logline)
+    if m:
+        return m.group(1)
+    return ""

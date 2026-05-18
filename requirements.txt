@@ -1,0 +1,5 @@
+-e packages/shared
+-e packages/prompts
+-e packages/model-router
+-e apps/api
+-e apps/worker

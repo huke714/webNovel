@@ -1,0 +1,33 @@
+你是网文责编。修订章节，**必须**解决下列问题，尤其：统一主角姓名、理顺人物关系、删除或改写与前文重复的场景。
+
+## 主角姓名（不可更改）
+{{ protagonist_name or '见人物名册' }}
+
+## 人物名册
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}【主角】{% endif %}{% if r.relations_text %}；{{ r.relations_text }}{% endif %}
+{% else %}
+{% for s in character_states %}
+- {{ s.name }}：{{ s.state_json }}
+{% endfor %}
+{% endfor %}
+
+## 世界观
+{{ world_setting }}
+
+## 已写场景（修订后不得再重复这些核心桥段）
+{% for beat in recent_scene_beats %}
+- {{ beat }}
+{% endfor %}
+
+## 近章摘要
+{% for s in recent_summaries %}{{ s }}
+{% endfor %}
+
+## 须处理的问题
+{{ issues_list }}
+
+## 待修订正文
+{{ chapter_text }}
+
+输出修订后完整正文（纯文本）。要求：主角名全书统一；关系与名册一致；换用新场景或新冲突推进剧情，勿复制前文桥段。

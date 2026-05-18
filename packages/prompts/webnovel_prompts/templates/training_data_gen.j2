@@ -1,0 +1,14 @@
+根据以下优质网文片段，生成微调训练样本。
+
+片段：
+{{ fragment }}
+
+技法标注：{{ technique_annotation }}
+
+输出 JSON：
+{
+  "instruction": "写作任务指令（含上下文要求）",
+  "input": "可选上下文",
+  "output": "与片段等价的优质正文",
+  "bad_output": "刻意劣化版（流水账、无爽点、OOC）"
+}

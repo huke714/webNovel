@@ -1,0 +1,260 @@
+:root {
+  --bg: #0f0f12;
+  --surface: #1a1a22;
+  --border: #2a2a36;
+  --text: #e8e6e3;
+  --muted: #8b8998;
+  --accent: #c9a227;
+  --accent-dim: #8a7020;
+  --success: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  line-height: 1.6;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+input,
+textarea,
+select {
+  font-family: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  border-radius: 6px;
+  border: none;
+  font-size: 0.9rem;
+  overflow: hidden;
+  isolation: isolate;
+  transition: opacity 0.2s, box-shadow 0.2s, border-color 0.2s;
+}
+
+.btn:hover:not(:disabled):not(.btn-busy) {
+  opacity: 0.9;
+}
+
+.btn-busy {
+  cursor: wait;
+  opacity: 1 !important;
+}
+
+.btn-busy::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: inherit;
+  border-radius: inherit;
+  opacity: 0.92;
+}
+
+.btn-busy::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  z-index: 1;
+  background: linear-gradient(
+    105deg,
+    transparent 32%,
+    rgba(255, 255, 255, 0.08) 40%,
+    rgba(255, 255, 255, 0.45) 48%,
+    rgba(255, 255, 255, 0.65) 50%,
+    rgba(255, 255, 255, 0.45) 52%,
+    rgba(255, 255, 255, 0.08) 60%,
+    transparent 68%
+  );
+  transform: translateX(-130%) skewX(-18deg);
+  animation: btn-shimmer-flow 1.35s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.btn-ghost.btn-busy::after {
+  background: linear-gradient(
+    105deg,
+    transparent 32%,
+    rgba(201, 162, 39, 0.06) 40%,
+    rgba(201, 162, 39, 0.35) 48%,
+    rgba(255, 255, 255, 0.4) 50%,
+    rgba(201, 162, 39, 0.35) 52%,
+    rgba(201, 162, 39, 0.06) 60%,
+    transparent 68%
+  );
+}
+
+.btn-busy .btn-busy-label {
+  position: relative;
+  z-index: 2;
+}
+
+@keyframes btn-shimmer-flow {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(130%) skewX(-18deg);
+  }
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #1a1a1a;
+  font-weight: 600;
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1.25rem;
+}
+
+.prose-editor .ProseMirror {
+  min-height: 60vh;
+  outline: none;
+  padding: 1rem;
+  font-size: 1.05rem;
+  line-height: 1.9;
+}
+
+.prose-editor .ProseMirror p {
+  margin-bottom: 0.75em;
+}
+
+.prose-editor .ProseMirror-focused {
+  border-color: var(--accent-dim);
+}
+
+.prose-editor--streaming .ProseMirror {
+  border-color: var(--accent-dim);
+  box-shadow: inset 0 0 0 1px rgba(201, 162, 39, 0.35);
+  animation: editor-stream-pulse 2s ease-in-out infinite;
+}
+
+.prose-editor--streaming .ProseMirror p:last-child::after {
+  content: "▍";
+  color: var(--accent);
+  animation: stream-caret-blink 0.9s step-end infinite;
+  margin-left: 2px;
+}
+
+@keyframes editor-stream-pulse {
+  0%,
+  100% {
+    background: rgba(201, 162, 39, 0.04);
+  }
+  50% {
+    background: rgba(201, 162, 39, 0.09);
+  }
+}
+
+@keyframes stream-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.ai-code {
+  background: var(--bg);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  font-size: 0.85em;
+}
+
+button:disabled:not(.btn-busy) {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.action-status {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  border-radius: 8px;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+  border: 1px solid var(--border);
+}
+
+.action-status--loading {
+  border-color: var(--accent-dim);
+  background: rgba(201, 162, 39, 0.12);
+  color: var(--text);
+}
+
+.action-status--success {
+  border-color: var(--success);
+  background: rgba(74, 222, 128, 0.1);
+  color: var(--success);
+}
+
+.action-status--error {
+  border-color: var(--danger);
+  background: rgba(248, 113, 113, 0.1);
+  color: var(--danger);
+}
+
+.spinner {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: action-spin 0.7s linear infinite;
+}
+
+.spinner--inline {
+  width: 14px;
+  height: 14px;
+}
+
+@keyframes action-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+

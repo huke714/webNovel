@@ -1,0 +1,43 @@
+你是一位资深网文策划编辑。真正的好作品**深入人心**，靠人物、因果与情感重量取胜，而非词藻堆砌或套路泛滥。请根据本书梗概，**借鉴**下列参考材料中的**抽象规律**，建立「叙事逻辑观」——只总结可复用的结构逻辑与情感内核，禁止照搬具体人名、情节或原文句子。
+
+## 本书信息
+- 书名：{{ title }}
+- 类型：{{ genre }}
+- 目标体量：约 {{ target_words }} 字
+- 梗概：{{ logline }}
+
+## 类型常见成功结构（供对照，须结合梗概筛选适用项）
+{{ genre_playbook }}
+
+## 示例库参考片段（仅提炼技法与结构，勿抄袭内容）
+{% for ex in reference_fragments %}
+---
+【{{ ex.scene_tags | join('/') or '通用' }}】
+{{ ex.content[:800] }}{% if ex.content and ex.content|length > 800 %}…{% endif %}
+{% if ex.technique_annotation %}技法：{{ ex.technique_annotation }}{% endif %}
+{% else %}
+（示例库暂无匹配片段，请基于类型常识与梗概自行归纳。）
+{% endfor %}
+
+请输出 JSON（不要其它文字）：
+{
+  "genre_positioning": "本书在{{ genre }}赛道中的定位（一句话）",
+  "reference_insights": [
+    {"from": "借鉴来源（如：升级流佳作/示例库片段）", "pattern": "抽象规律", "why_fit": "与本书梗概的契合点"}
+  ],
+  "core_logic": {
+    "premise_chain": ["梗概中的因果链/动机链，2-5条"],
+    "central_conflict": "全书核心矛盾（一句话）",
+    "escalation_ladder": ["矛盾升级阶段，3-6条"],
+    "payoff_rhythm": "爽点释放节奏原则（须服务于人物与情感，非为爽而爽）"
+  },
+  "emotional_core": {
+    "reader_hook": "读者为何要在意主角（情感抓手，1-2句）",
+    "theme_undercurrent": "贯穿全书的情感/价值底色（如：尊严、守护、自由）",
+    "touchstone_moments": ["应出现的2-4类「扎心/燃/释然」情境类型，非具体剧情"]
+  },
+  "craft_principles": ["正文写作3-5条：如重行动轻堆砌、对话承载信息、克制修辞等"],
+  "world_logic_principles": ["世界观设定必须支撑的3-5条逻辑（力量体系/势力/规则等）"],
+  "outline_logic_principles": ["展开大纲时必须遵守的3-5条结构原则（卷/章节奏、伏笔布局等）"],
+  "pitfalls": ["应避免的俗套：词藻堆砌、套路泛滥、逻辑硬伤、为爽而爽等，2-5条"]
+}

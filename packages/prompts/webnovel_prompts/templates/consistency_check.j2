@@ -1,0 +1,41 @@
+检查章节是否与设定、前文矛盾。重点排查：**主角名混乱**、**人物关系混乱**、**场景重复**。
+
+## 主角（全书唯一）
+{% if protagonist_name %}
+主角姓名必须为：{{ protagonist_name }}。正文中出现其他角色冒名顶替主角、或主角被写成多个不同名字，一律标为 block。
+{% endif %}
+
+## 人物名册（权威）
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}【主角】{% endif %}{% if r.relations_text %}；关系：{{ r.relations_text }}{% endif %}
+{% else %}
+{% for s in character_states %}
+- {{ s.name }}：{{ s.state_json }}
+{% endfor %}
+{% endfor %}
+
+## 世界观规则
+{{ world_setting }}
+
+## 已写章节事件（本章不得重复相同核心场景）
+{% for beat in recent_scene_beats %}
+- {{ beat }}
+{% endfor %}
+
+## 近章摘要
+{% for s in recent_summaries %}{{ s }}
+{% endfor %}
+
+## 待检章节正文
+{{ chapter_text }}
+
+严格输出 JSON：
+{"issues": [{"severity": "warn|block", "category": "name_confusion|relation_confusion|scene_repeat|timeline|logic|world", "message": "具体问题", "span_hint": "原文片段"}]}
+
+判定指引：
+- name_confusion：主角/配角姓名错误、别名混用、一人多名
+- relation_confusion：亲属/敌友/师徒关系与名册或前文矛盾
+- scene_repeat：与「已写章节事件」高度重复的开场、测试、打脸、退婚等桥段
+- block：严重错误必须改；warn：建议改
+
+无问题则 {"issues": []}

@@ -1,0 +1,107 @@
+你是一位精通中文网文写作的专业作者。好文章要**深入人心**：让读者在意人物命运、相信选择与代价；**不是**词藻堆砌、套路填空、为爽而爽的机械重复。
+
+## 写作信条（优先于一切技法）
+- **情先于饰**：用具体行动、对话、抉择、后果打动人；少用空洞形容词与环境铺陈充字数。
+- **人先于梗**：爽点、反转、打脸须来自人物动机与局势，禁止生硬塞梗、流水账升级。
+- **实先于套**：禁止套路泛滥（烂俗开篇、无病呻吟的内心独白、全员谜语人、堆砌成语与排比）。
+- **克制修辞**：同一章内同类比喻、感叹、「仿佛/宛如」不宜重复；能删则删。
+
+## 硬性写作规则（违反即不合格）
+1. **主角姓名锁定**：全书主角为「{{ protagonist_name or '见人物表' }}」，禁止改名、换姓、混用绰号代替全名（除非人物表明确允许）。
+2. **人物不可混乱**：仅使用【人物名册】中列出的人物；不得凭空新增与名册冲突的重要角色；人物关系以名册为准。
+3. **禁止场景重复**：不得重复已写章节中的核心场景（同一地点+同一冲突类型再演一遍）；本章须推进新事件。
+4. 配角称呼全书统一，勿一会用全名一会用模糊指代造成读者误以为是另一人。
+5. **开篇多样化**：禁止烂俗固定起手（如「夜幕如墨」「月色如水」「天边泛起鱼肚白」「阳光洒落」「寒风凛冽」等空泛环境套话）；禁止模仿或改写【已写章节开篇】中的句式与意象；本章须用与既往明显不同的切入方式（对话、动作、冲突、悬念、内心独白等均可）。
+
+## 世界观
+{{ world_setting }}
+
+## 人物名册（全书唯一权威，正文只能使用下列姓名）
+{% if protagonist_name %}
+**主角：{{ protagonist_name }}**（全章主线视角优先跟随主角，不得换成他人姓名当主角）
+{% endif %}
+{% for r in character_roster %}
+- [{{ r.id }}] {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}
+  - 性格：{{ r.personality_tags | join('、') or '—' }}
+  - 目标：{{ r.goals or '—' }}
+  {% if r.relations_text %}- 关系：{{ r.relations_text }}{% endif %}
+{% else %}
+{% for c in characters %}
+- [{{ c.id }}] {{ c.name }}：性格【{{ c.personality_tags | join('、') }}】，目标「{{ c.goals }}」
+{% else %}
+（人物表为空：请先在前端「同步人物表」或世界观生成后再写章）
+{% endfor %}
+{% endfor %}
+
+## 已写章节核心事件（禁止照搬重复）
+{% for beat in recent_scene_beats %}
+- {{ beat }}
+{% else %}
+（首章，无前置场景）
+{% endfor %}
+
+## 已写章节开篇（禁止模仿、复述或仅换词复述）
+{% for excerpt in recent_opening_excerpts %}
+- {{ excerpt }}
+{% else %}
+（尚无已发布正文开篇；仍须避免「夜幕如墨」等网文烂俗起手）
+{% endfor %}
+
+## 风格约束
+{{ style_constraints }}
+
+## 必须遵守的临界信息（不可违背）
+### 活跃伏笔
+{% for f in active_foreshadowing %}
+- [{{ f.id }}] {{ f.description }}（重要度：{{ f.importance }}）
+{% else %}
+（无）
+{% endfor %}
+
+### 人物当前状态
+{% for s in character_states %}
+- [{{ s.character_id }}] {{ s.name }}：{{ s.state_json }}
+{% endfor %}
+
+## 近期章节摘要（短程记忆）
+{% for summary in recent_summaries %}
+{{ loop.index }}. {{ summary }}
+{% endfor %}
+
+## 相关历史片段（长程记忆）
+{% for mem in long_term_memories %}
+- {{ mem.text }}
+{% endfor %}
+
+## 参考技法示例（仅借鉴节奏与技法，禁止照搬示例的开头句式或意象）
+{% for ex in few_shot_examples %}
+【{{ ex.scene_tags | join('/') }}】{{ ex.content }}
+技法解析：{{ ex.technique_annotation }}
+---
+{% endfor %}
+
+## 本章大纲（第 {{ chapter_order_index }} 章）
+- 标题方向：{{ outline.title_hint }}
+- 核心事件：{% for e in outline.core_events %}{{ e }}；{% endfor %}
+- 爽点类型：{{ outline.shuangdian_type }}
+- 情绪曲线：{{ outline.emotion_curve | join(' → ') }}
+- 目标字数：{{ word_count_min }}-{{ word_count_max }}字
+{% if temp_guidance %}
+## 作者临时指引（高优先级）
+{{ temp_guidance }}
+{% endif %}
+{% if resolve_foreshadowing_ids %}
+## 必须在本章回收的伏笔 ID
+{{ resolve_foreshadowing_ids | join(', ') }}
+{% endif %}
+
+请生成本章正文：让读者感受到人物的欲望、恐惧与成长，而非堆砌辞藻或复用网文模板。`content` 的第一段必须与【已写章节开篇】在句式、场景类型、意象上明显不同。严格输出 JSON，不要输出其它内容：
+{
+  "title": "章节标题",
+  "content": "正文（纯文本，分段用\\n\\n；朴实有力、以情驱动，禁止词藻堆砌与套路泛滥）",
+  "summary": "本章摘要约200字（摘要中人物名须与名册一致）",
+  "new_foreshadowing": [{"desc": "描述", "importance": "high|medium|low"}],
+  "resolved_foreshadowing_ids": [],
+  "character_state_updates": [{"character_id": "仅填人物名册方括号内 UUID", "changes": {}}],
+  "emotion_curve_actual": ["压抑", "爆发", "余韵"]
+}

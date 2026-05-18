@@ -1,0 +1,15 @@
+分析以下作者提供的网文片段，提取文风特征。
+
+{% for frag in fragments %}
+---片段{{ loop.index }}---
+{{ frag }}
+{% endfor %}
+
+输出 JSON：
+{
+  "avg_sentence_len": 0,
+  "rhetoric_tags": ["修辞偏好"],
+  "rhythm_preference": "节奏描述",
+  "style_summary": "200字风格约束说明",
+  "vocabulary_notes": "用词特点"
+}

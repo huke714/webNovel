@@ -1,0 +1,8 @@
+FROM python:3.11-slim
+WORKDIR /app
+COPY packages/ packages/
+COPY apps/worker/ apps/worker/
+COPY apps/api/ apps/api/
+RUN pip install --no-cache-dir -e packages/shared -e packages/prompts -e packages/model-router -e apps/api -e apps/worker
+WORKDIR /app/apps/worker
+CMD ["celery", "-A", "worker.celery_app", "worker", "--loglevel=info"]

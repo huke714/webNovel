@@ -1,0 +1,146 @@
+// 浏览器走 Next 同源代理 /api，避免 CORS；也可设 NEXT_PUBLIC_API_URL 直连后端
+const API_BASE =
+  typeof window !== "undefined"
+    ? process.env.NEXT_PUBLIC_API_URL || "/api"
+    : process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+function errorFromResponse(status: number, statusText: string, bodyText: string): Error {
+  const text = bodyText.trim();
+  if (text.startsWith("{") || text.startsWith("[")) {
+    try {
+      const body = JSON.parse(text) as { detail?: string | { msg: string }[] };
+      if (typeof body.detail === "string") return new Error(body.detail);
+      if (Array.isArray(body.detail)) {
+        return new Error(body.detail.map((d) => d.msg).join("; "));
+      }
+    } catch {
+      /* 非 JSON 或格式不符，使用原始文本 */
+    }
+  }
+  if (text) return new Error(text);
+  return new Error(statusText || `请求失败 (${status})`);
+}
+
+const LONG_RUNNING_MS = 300_000;
+
+function isLongRunningPath(path: string): boolean {
+  return (
+    path.includes("/consistency-fix") ||
+    path.includes("/consistency-check") ||
+    path.includes("/generate") ||
+    path.includes("/outline/") ||
+    path.includes("/narrative-logic/")
+  );
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    signal:
+      options.signal ??
+      (typeof AbortSignal.timeout === "function" && isLongRunningPath(path)
+        ? AbortSignal.timeout(LONG_RUNNING_MS)
+        : undefined),
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw errorFromResponse(res.status, res.statusText, errText);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json();
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>(path),
+  post: <T>(path: string, body?: unknown, init?: RequestInit) =>
+    request<T>(path, {
+      method: "POST",
+      body: body ? JSON.stringify(body) : undefined,
+      ...init,
+    }),
+  patch: <T>(path: string, body: unknown, query?: Record<string, string | boolean>) => {
+    const qs =
+      query && Object.keys(query).length
+        ? `?${new URLSearchParams(
+            Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)]))
+          )}`
+        : "";
+    return request<T>(`${path}${qs}`, { method: "PATCH", body: JSON.stringify(body) });
+  },
+  put: <T>(path: string, body: unknown) =>
+    request<T>(path, { method: "PUT", body: JSON.stringify(body) }),
+  delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+};
+
+export type StreamChapterCallbacks = {
+  onToken: (token: string) => void;
+  onDone: (data: unknown) => void;
+  onError: (msg: string) => void;
+  onAbort?: () => void;
+};
+
+/** 流式生成章节；返回 abort 函数可随时中止 */
+export function streamChapterGenerate(
+  chapterId: string,
+  body: Record<string, unknown>,
+  callbacks: StreamChapterCallbacks
+): () => void {
+  const { onToken, onDone, onError, onAbort } = callbacks;
+  const controller = new AbortController();
+  const url = `${API_BASE}/chapters/${chapterId}/generate`;
+
+  void (async () => {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        body: JSON.stringify({ ...body, stream: true }),
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      if (!res.ok || !res.body) {
+        const errText = await res.text();
+        onError(errorFromResponse(res.status, res.statusText, errText).message);
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        let event = "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) {
+            const data = line.slice(5).trim();
+            try {
+              const parsed = JSON.parse(data) as { token?: string; message?: string };
+              if (event === "token") onToken(parsed.token || "");
+              else if (event === "done") onDone(parsed);
+              else if (event === "error") onError(parsed.message || data);
+            } catch {
+              if (event === "token") onToken(data);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      if (controller.signal.aborted) {
+        onAbort?.();
+        return;
+      }
+      const msg = e instanceof Error ? e.message : "流式生成失败";
+      onError(msg);
+    }
+  })();
+
+  return () => controller.abort();
+}
