@@ -1,10 +1,10 @@
-# 一键停止并重启：Docker + API + Worker + Next.js
+# Restart: Docker + API + Worker + Next.js
 param(
     [switch]$SkipDocker,
     [switch]$SkipWorker
 )
 
-$ErrorActionPreference = "SilentlyContinue"
+$ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $PSScriptRoot
 
 function Write-Step([string]$msg) {
@@ -13,13 +13,28 @@ function Write-Step([string]$msg) {
 }
 
 function Stop-ListenPort([int]$Port) {
-    $pids = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
-        Select-Object -ExpandProperty OwningProcess -Unique
+    $pids = @()
+    try {
+        $pids = @(
+            Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop |
+                Select-Object -ExpandProperty OwningProcess -Unique
+        )
+    }
+    catch {
+        $pids = @(
+            netstat -ano |
+                Select-String ":\s*$Port\s+.*LISTENING" |
+                ForEach-Object {
+                    if ($_.Line -match '\s+(\d+)\s*$') { [int]$matches[1] }
+                } |
+                Select-Object -Unique
+        )
+    }
     foreach ($procId in $pids) {
         if (-not $procId -or $procId -eq 0) { continue }
         $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
         if ($proc) {
-            Write-Host "  停止端口 $Port : $($proc.ProcessName) (PID $procId)"
+            Write-Host "  Stop port $Port : $($proc.ProcessName) (PID $procId)"
             Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
         }
     }
@@ -27,65 +42,72 @@ function Stop-ListenPort([int]$Port) {
 
 function Stop-CeleryWorkers {
     Get-CimInstance Win32_Process -Filter "name='python.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match 'celery\s+-A\s+worker' } |
+        Where-Object { $_.CommandLine -match "celery\s+-A\s+worker" } |
         ForEach-Object {
-            Write-Host "  停止 Celery (PID $($_.ProcessId))"
+            Write-Host "  Stop Celery PID $($_.ProcessId)"
             Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
         }
 }
 
 Write-Host ""
-Write-Host "webNovel 一键重启" -ForegroundColor Yellow
-Write-Host "项目目录: $Root"
+Write-Host "webNovel restart" -ForegroundColor Yellow
+Write-Host "Root: $Root"
 
-Write-Step "停止现有服务"
+Write-Step "Stop services on 8000 / 3000"
 Stop-ListenPort 8000
 Stop-ListenPort 3000
 Stop-CeleryWorkers
 Start-Sleep -Seconds 2
 
 if (-not $SkipDocker) {
-    Write-Step "启动 Docker（Postgres / Redis / Chroma）"
+    Write-Step "Docker: postgres redis chroma"
     $composeDir = Join-Path $Root "infra\docker"
     if (-not (Test-Path $composeDir)) {
-        Write-Host "  未找到 infra\docker，跳过 Docker" -ForegroundColor Yellow
-    } else {
+        Write-Host "  Skip: infra\docker not found" -ForegroundColor Yellow
+    }
+    else {
         Push-Location $composeDir
-        docker compose up -d postgres redis chroma 2>&1 | ForEach-Object { Write-Host "  $_" }
+        $dockerOut = docker compose up -d postgres redis chroma 2>&1
+        $dockerOut | ForEach-Object { Write-Host "  $_" }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  Docker failed. Is Docker Desktop running?" -ForegroundColor Red
+        }
         Pop-Location
         Start-Sleep -Seconds 2
     }
 }
 
-Write-Step "在新窗口启动 API / Worker / 前端"
+Write-Step "Start API / Worker / Web in new windows"
 $apiScript = Join-Path $Root "scripts\run_api.ps1"
 $workerScript = Join-Path $Root "scripts\run_worker.ps1"
+$webScript = Join-Path $Root "scripts\start-web.ps1"
 
-Start-Process powershell -ArgumentList @(
-    "-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass",
-    "-File", $apiScript
-) -WorkingDirectory $Root -WindowStyle Normal
-
-if (-not $SkipWorker) {
-    Start-Sleep -Milliseconds 500
-    Start-Process powershell -ArgumentList @(
-        "-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass",
-        "-File", $workerScript
-    ) -WorkingDirectory $Root -WindowStyle Normal
+foreach ($path in @($apiScript, $workerScript, $webScript)) {
+    if (-not (Test-Path $path)) {
+        Write-Host "Missing: $path" -ForegroundColor Red
+        exit 1
+    }
 }
 
-Start-Sleep -Milliseconds 500
-Start-Process powershell -ArgumentList @(
-    "-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass",
-    "-Command", "Set-Location '$Root'; npm run dev:web"
-) -WorkingDirectory $Root -WindowStyle Normal
+$psArgs = @("-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")
+
+Start-Process powershell.exe -ArgumentList ($psArgs + $apiScript) -WorkingDirectory $Root
+
+if (-not $SkipWorker) {
+    Start-Sleep -Milliseconds 400
+    Start-Process powershell.exe -ArgumentList ($psArgs + $workerScript) -WorkingDirectory $Root
+}
+
+Start-Sleep -Milliseconds 400
+Start-Process powershell.exe -ArgumentList ($psArgs + $webScript) -WorkingDirectory $Root
 
 Write-Host ""
-Write-Host "已启动（请查看新开的 3 个 PowerShell 窗口）：" -ForegroundColor Green
-Write-Host "  前端  http://localhost:3000"
+Write-Host "Started. Check 3 PowerShell windows:" -ForegroundColor Green
+Write-Host "  Web   http://localhost:3000"
 Write-Host "  API   http://localhost:8000/docs"
 if (-not $SkipWorker) {
-    Write-Host "  Worker  Celery（异步任务）"
+    Write-Host "  Worker (Celery)"
 }
 Write-Host ""
-Write-Host "可选参数: -SkipDocker 不启 Docker  |  -SkipWorker 不启 Celery" -ForegroundColor DarkGray
+Write-Host "Flags: -SkipDocker  -SkipWorker" -ForegroundColor DarkGray
+exit 0

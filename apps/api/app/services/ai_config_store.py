@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+from app.services.mimo_validate import validate_mimo_api_key
 
 PROVIDER_META: dict[str, dict[str, str]] = {
     "deepseek": {
@@ -28,6 +31,13 @@ PROVIDER_META: dict[str, dict[str, str]] = {
         "env_base": "QWEN_BASE_URL",
         "default_base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "default_model": "qwen-max",
+    },
+    "xiaomi": {
+        "name": "小米 MiMo",
+        "env_key": "XIAOMI_API_KEY",
+        "env_base": "XIAOMI_BASE_URL",
+        "default_base": "https://api.mimo-v2.com/v1",
+        "default_model": "mimo-v2-flash",
     },
 }
 
@@ -52,14 +62,24 @@ def _is_valid_key(value: str | None) -> bool:
     return bool(value and value.strip() not in INVALID_KEY_VALUES)
 
 
+DEFAULT_ROLES: dict[str, Any] = {
+    "creator_provider": "deepseek",
+    "reviewer_providers": ["openai", "qwen", "xiaomi"],
+    "peer_review_enabled": True,
+}
+
+
 def load_file() -> dict[str, Any]:
     path = secrets_path()
     if not path.exists():
-        return {"providers": {}}
+        return {"providers": {}, "roles": dict(DEFAULT_ROLES)}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if "roles" not in data:
+            data["roles"] = dict(DEFAULT_ROLES)
+        return data
     except (json.JSONDecodeError, OSError):
-        return {"providers": {}}
+        return {"providers": {}, "roles": dict(DEFAULT_ROLES)}
 
 
 def save_file(data: dict[str, Any]) -> None:
@@ -71,6 +91,8 @@ def save_file(data: dict[str, Any]) -> None:
 def apply_to_env(data: dict[str, Any] | None = None) -> None:
     """将已保存的密钥注入进程环境变量，供 ModelRouter 立即使用。"""
     data = data if data is not None else load_file()
+    if _is_valid_key(os.getenv("MIMO_API_KEY")) and not _is_valid_key(os.getenv("XIAOMI_API_KEY")):
+        os.environ["XIAOMI_API_KEY"] = os.getenv("MIMO_API_KEY", "").strip()
     for pid, meta in PROVIDER_META.items():
         cfg = data.get("providers", {}).get(pid, {})
         env_key = meta["env_key"]
@@ -99,8 +121,115 @@ def load_on_startup() -> None:
 
 
 def key_configured(provider_id: str) -> bool:
+    if provider_id not in PROVIDER_META:
+        return False
     meta = PROVIDER_META[provider_id]
+    if provider_id == "xiaomi":
+        return _is_valid_key(os.getenv(meta["env_key"])) or _is_valid_key(os.getenv("MIMO_API_KEY"))
     return _is_valid_key(os.getenv(meta["env_key"]))
+
+
+def provider_llm_spec(provider_id: str) -> dict[str, str]:
+    """返回 ModelRouter.complete_with_spec 所需的 provider/model。"""
+    if provider_id not in PROVIDER_META:
+        raise ValueError(f"未知模型提供商：{provider_id}")
+    meta = PROVIDER_META[provider_id]
+    return {"provider": provider_id, "model": meta["default_model"]}
+
+
+@contextmanager
+def temporary_provider_key(provider_id: str, api_key: str | None) -> Iterator[None]:
+    """临时注入 API Key（用于保存前测试），退出后恢复环境变量。"""
+    if not api_key or not _is_valid_key(api_key):
+        yield
+        return
+    meta = PROVIDER_META.get(provider_id)
+    if not meta:
+        yield
+        return
+    env = meta["env_key"]
+    previous = os.environ.get(env)
+    os.environ[env] = api_key.strip()
+    try:
+        yield
+    finally:
+        if previous is not None:
+            os.environ[env] = previous
+        else:
+            os.environ.pop(env, None)
+
+
+def get_effective_roles(yaml_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """合并 YAML 与本地 secrets 中的主创作/评审角色配置。"""
+    file_data = load_file()
+    yaml_roles = (yaml_config or {}).get("roles") or {}
+    file_roles = file_data.get("roles") or {}
+    creator = file_roles.get("creator_provider") or yaml_roles.get("creator_provider") or DEFAULT_ROLES["creator_provider"]
+    enabled = file_roles.get("peer_review_enabled", yaml_roles.get("peer_review_enabled", True))
+    reviewer_ids = file_roles.get("reviewer_providers") or yaml_roles.get("reviewer_providers")
+    if reviewer_ids is None:
+        reviewer_ids = [pid for pid in PROVIDER_META if pid != creator]
+    reviewer_specs: list[dict[str, str]] = []
+    for pid in reviewer_ids:
+        if pid == creator:
+            continue
+        if not key_configured(pid):
+            continue
+        meta = PROVIDER_META[pid]
+        models_map = file_roles.get("models") or yaml_roles.get("models") or {}
+        model = models_map.get(pid) or meta["default_model"]
+        reviewer_specs.append(
+            {
+                "provider": pid,
+                "model": model,
+                "label": f"{meta['name']} 评审",
+            }
+        )
+    return {
+        "creator_provider": creator,
+        "reviewers": reviewer_specs,
+        "peer_review_enabled": bool(enabled),
+    }
+
+
+def get_roles_public(yaml_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """供前端展示的角色配置（含各 provider 是否可担任评审）。"""
+    effective = get_effective_roles(yaml_config)
+    providers = []
+    for pid, meta in PROVIDER_META.items():
+        providers.append(
+            {
+                "id": pid,
+                "name": meta["name"],
+                "configured": key_configured(pid),
+                "default_model": meta["default_model"],
+                "is_creator": pid == effective["creator_provider"],
+                "is_reviewer": pid in [r["provider"] for r in effective["reviewers"]],
+            }
+        )
+    return {
+        "creator_provider": effective["creator_provider"],
+        "reviewer_providers": [r["provider"] for r in effective["reviewers"]],
+        "peer_review_enabled": effective["peer_review_enabled"],
+        "reviewers": effective["reviewers"],
+        "providers": providers,
+        "ready_for_review": len(effective["reviewers"]) > 0,
+    }
+
+
+def update_roles_config(updates: dict[str, Any], yaml_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    data = load_file()
+    if "roles" not in data:
+        data["roles"] = dict(DEFAULT_ROLES)
+    roles = data["roles"]
+    if "creator_provider" in updates and updates["creator_provider"] is not None:
+        roles["creator_provider"] = updates["creator_provider"]
+    if "reviewer_providers" in updates and updates["reviewer_providers"] is not None:
+        roles["reviewer_providers"] = list(updates["reviewer_providers"])
+    if "peer_review_enabled" in updates and updates["peer_review_enabled"] is not None:
+        roles["peer_review_enabled"] = bool(updates["peer_review_enabled"])
+    save_file(data)
+    return get_roles_public(yaml_config)
 
 
 def get_public_config() -> dict[str, Any]:
@@ -110,8 +239,10 @@ def get_public_config() -> dict[str, Any]:
     for pid, meta in PROVIDER_META.items():
         file_cfg = file_data.get("providers", {}).get(pid, {})
         env_val = os.getenv(meta["env_key"], "")
-        configured = _is_valid_key(env_val)
-        masked = _mask_key(env_val) if configured else ""
+        if pid == "xiaomi" and not _is_valid_key(env_val):
+            env_val = os.getenv("MIMO_API_KEY", "")
+        configured = key_configured(pid)
+        masked = _mask_key(env_val) if configured and env_val else ""
         if configured and masked == "****":
             masked = "已配置"
         providers_out.append(
@@ -154,6 +285,8 @@ def update_config(updates: dict[str, Any]) -> dict[str, Any]:
         "openai_api_key": ("openai", "api_key"),
         "qwen_api_key": ("qwen", "api_key"),
         "qwen_base_url": ("qwen", "base_url"),
+        "xiaomi_api_key": ("xiaomi", "api_key"),
+        "xiaomi_base_url": ("xiaomi", "base_url"),
     }
 
     for field, (pid, attr) in field_map.items():
@@ -170,9 +303,12 @@ def update_config(updates: dict[str, Any]) -> dict[str, Any]:
             if attr == "api_key" and env_name in os.environ:
                 os.environ.pop(env_name, None)
         else:
-            data["providers"][pid][attr] = value.strip()
+            stripped = value.strip()
+            if pid == "xiaomi" and attr == "api_key":
+                validate_mimo_api_key(stripped)
+            data["providers"][pid][attr] = stripped
             if attr == "api_key":
-                os.environ[PROVIDER_META[pid]["env_key"]] = value.strip()
+                os.environ[PROVIDER_META[pid]["env_key"]] = stripped
             elif attr == "base_url" and PROVIDER_META[pid].get("env_base"):
                 os.environ[PROVIDER_META[pid]["env_base"]] = value.strip()
 

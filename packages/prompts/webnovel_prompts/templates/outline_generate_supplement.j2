@@ -1,0 +1,26 @@
+书名：{{ title }}
+类型：{{ genre }}
+梗概：{{ logline }}
+
+## 叙事逻辑观
+{{ narrative_logic_text }}
+
+## 已有章节大纲（须严格衔接，不得重复剧情）
+{{ existing_summary }}
+
+请**续写**第 {{ start_index }} 章至第 {{ end_index }} 章，共 **{{ chapter_count }}** 章（不多不少）。
+每章须含：title、core_events（2–4条）、shuangdian_type、emotion_curve（3–5节点）、target_words（约3000）。
+{% if arc_theme %}
+## 本批所属阶段（须贯穿下列剧情重心）
+第 {{ arc_start }}–{{ arc_end }} 章阶段主题：{{ arc_theme }}
+{% endif %}
+{% if protagonist_name %}
+主角：{{ protagonist_name }}（core_events 中须使用名册姓名）
+{% endif %}
+{% if user_feedback %}
+## 作者补充指引（须在本批章节中落实）
+{{ user_feedback }}
+{% endif %}
+
+仅输出 JSON：
+{"chapters":[{"title":"章名","core_events":[],"shuangdian_type":"","emotion_curve":[],"target_words":3000}]}

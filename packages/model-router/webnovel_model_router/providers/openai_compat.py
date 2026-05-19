@@ -2,6 +2,7 @@ import os
 from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx
 from openai import AsyncOpenAI
 
 from webnovel_model_router.providers.base import BaseProvider, CompletionResult
@@ -11,6 +12,8 @@ _INVALID_API_KEYS = frozenset({"", "not-set", "change-me", "sk-local"})
 
 def _resolve_api_key(env_name: str, provider_name: str) -> str:
     value = (os.getenv(env_name) or "").strip()
+    if provider_name == "xiaomi" and value in _INVALID_API_KEYS:
+        value = (os.getenv("MIMO_API_KEY") or "").strip()
     if value in _INVALID_API_KEYS:
         raise ValueError(
             f"未配置 {env_name}（{provider_name}）。"
@@ -31,6 +34,10 @@ _PROVIDER_ENV: dict[str, dict[str, str]] = {
     "qwen": {
         "api_key": "QWEN_API_KEY",
         "base_url": "QWEN_BASE_URL",
+    },
+    "xiaomi": {
+        "api_key": "XIAOMI_API_KEY",
+        "base_url": "XIAOMI_BASE_URL",
     },
     "vllm": {
         "api_key": "VLLM_API_KEY",
@@ -55,6 +62,19 @@ class OpenAICompatProvider(BaseProvider):
             base_url = "https://api.deepseek.com"
         if self.provider_name == "qwen" and not base_url:
             base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        if self.provider_name == "xiaomi" and not base_url:
+            base_url = "https://api.mimo-v2.com/v1"
+        if self.provider_name == "xiaomi":
+            # 官方 curl 示例使用 api-key 头；与 Bearer 二选一，避免部分环境仅认 api-key
+            http_client = httpx.AsyncClient(
+                headers={"api-key": api_key},
+                timeout=httpx.Timeout(120.0, connect=30.0),
+            )
+            return AsyncOpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                http_client=http_client,
+            )
         kwargs: dict[str, Any] = {"api_key": api_key}
         if base_url:
             kwargs["base_url"] = base_url

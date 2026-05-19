@@ -1,0 +1,15 @@
+书名：{{ title }}
+梗概：{{ logline }}
+
+## 叙事逻辑观
+{{ narrative_logic_text }}
+
+全书已规划 **{{ chapter_count }}** 章，分阶段概要：
+{% for arc in chapter_arcs %}
+- 第 {{ arc.start }}–{{ arc.end }} 章：{{ arc.theme }}
+{% endfor %}
+
+请根据梗概与上述结构，仅规划 **3–8 条**全书级伏笔。
+
+输出格式（仅 JSON）：
+{"foreshadowings":[{"description":"","importance":"high|medium|low","plant_chapter_index":1}]}

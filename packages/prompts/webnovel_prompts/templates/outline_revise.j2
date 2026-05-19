@@ -1,0 +1,44 @@
+你是网文策划编辑。作者已对**当前全书大纲**提出修改意见，请据此修订分卷分章大纲。
+
+## 作者意见 / 疑问（最高优先级，必须落实）
+{{ user_feedback }}
+
+## 修订原则
+- **定向修正**：在现有章节骨架上改；须回应作者指出的每一类问题。
+- **章节总数锁定**：全书必须恰好 {{ chapter_count }} 章，与当前一致；不得增删章序。
+- **保留已写进度**：标有「已有正文」的章节，修订须与已写摘要/剧情相容，勿推翻已发生事实。
+- 人物姓名**只能**使用名册中的姓名；core_events 须写清人物行动与后果。
+
+书名：{{ title }}
+类型：{{ genre }}
+梗概：{{ logline }}
+世界观：{{ world_setting }}
+
+## 人物名册
+{% if protagonist_name %}
+**主角：{{ protagonist_name }}**
+{% endif %}
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}{% if r.relations_text %}；{{ r.relations_text }}{% endif %}
+{% endfor %}
+
+{% if written_digest %}
+## 已写章节
+{{ written_digest }}
+{% endif %}
+
+## 叙事逻辑观
+{{ narrative_logic_text }}
+
+## 当前大纲（待修订）
+{{ current_outline_digest }}
+
+{% if refresh_foreshadowings %}
+## 伏笔
+请根据修订后大纲，在 `foreshadowings` 中给出 3–8 条全书伏笔（可调整旧伏笔表述以匹配新大纲）。
+{% else %}
+不要输出 foreshadowings 字段。
+{% endif %}
+
+输出格式（仅 JSON，volumes 内 chapters 总数必须 = {{ chapter_count }}）：
+{"volumes":[{"title":"卷名","chapters":[{"title":"章名","core_events":[],"shuangdian_type":"","emotion_curve":[],"target_words":3000}]}]{% if refresh_foreshadowings %},"foreshadowings":[{"description":"","importance":"medium","plant_chapter_index":1}]{% endif %}}

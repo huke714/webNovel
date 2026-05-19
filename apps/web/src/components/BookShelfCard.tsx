@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import type { Book } from "@webnovel/shared";
 import { api } from "@/lib/api";
+import { GenrePicker } from "@/components/GenrePicker";
+import { TitlePicker } from "@/components/TitlePicker";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
 
 type Props = {
@@ -15,6 +17,7 @@ export function BookShelfCard({ book, onChanged }: Props) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(book.title);
   const [logline, setLogline] = useState(book.logline);
+  const [genre, setGenre] = useState(book.genre);
   const action = useActionFeedback();
   const [activeBtn, setActiveBtn] = useState<"save" | "delete" | null>(null);
   const busy = action.status?.phase === "loading";
@@ -25,7 +28,11 @@ export function BookShelfCard({ book, onChanged }: Props) {
       await action.run(
         "正在保存书籍信息…",
         async () => {
-          await api.patch<Book>(`/books/${book.id}`, { title: title.trim(), logline: logline.trim() });
+          await api.patch<Book>(`/books/${book.id}`, {
+            title: title.trim(),
+            logline: logline.trim(),
+            genre,
+          });
           setEditing(false);
           onChanged();
         },
@@ -58,8 +65,9 @@ export function BookShelfCard({ book, onChanged }: Props) {
       <ActionStatusBar status={action.status} onDismiss={action.clear} />
       {editing ? (
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="书名" />
           <textarea value={logline} onChange={(e) => setLogline(e.target.value)} placeholder="梗概" rows={2} />
+          <GenrePicker genre={genre} onGenreChange={setGenre} logline={logline} title={title} disabled={busy} />
+          <TitlePicker title={title} onTitleChange={setTitle} logline={logline} genre={genre} disabled={busy} />
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <BusyButton type="button" className="btn btn-primary" onClick={save} disabled={busy} busy={activeBtn === "save"} busyLabel="保存中…">
               保存
@@ -70,6 +78,7 @@ export function BookShelfCard({ book, onChanged }: Props) {
               onClick={() => {
                 setTitle(book.title);
                 setLogline(book.logline);
+                setGenre(book.genre);
                 setEditing(false);
               }}
               disabled={busy}

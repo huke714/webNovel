@@ -16,6 +16,18 @@ from webnovel_model_router import ModelRouter
 from webnovel_shared.constants import TaskType
 
 
+def get_protagonist_name(book: Book | None, characters: list[Character]) -> str:
+    meta = (book.metadata_ or {}) if book else {}
+    name = (meta.get("protagonist_name") or "").strip()
+    if name:
+        return name
+    roster = format_character_roster(characters, book)
+    for r in roster:
+        if r.get("is_protagonist"):
+            return str(r.get("name") or "")
+    return characters[0].name if characters else ""
+
+
 def format_character_roster(characters: list[Character], book: Book | None = None) -> list[dict[str, Any]]:
     meta = (book.metadata_ or {}) if book else {}
     protagonist_name = meta.get("protagonist_name") or ""
@@ -114,9 +126,12 @@ async def ensure_story_cast(db: AsyncSession, book_id: uuid.UUID) -> list[Charac
         select(Chapter)
         .where(Chapter.book_id == book_id, Chapter.content != "")
         .order_by(Chapter.order_index)
-        .limit(3)
+        .limit(8)
     )
-    sample_text = "\n".join((c.content or "")[:1500] for c in ch_r.scalars().all())
+    sample_text = "\n".join(
+        f"【第{c.order_index}章 {c.title}】\n{(c.content or '')[:2500]}"
+        for c in ch_r.scalars().all()
+    )
 
     settings = get_settings()
     router = ModelRouter(settings.resolved_model_config_path())
@@ -187,6 +202,57 @@ def _fallback_cast_from_logline(logline: str) -> dict[str, Any]:
             {"name": name, "role": "protagonist", "goals": logline, "personality_tags": [], "relations": []},
         ],
     }
+
+
+async def build_written_chapters_digest(
+    db: AsyncSession,
+    book_id: uuid.UUID,
+    *,
+    max_chapters: int = 12,
+    excerpt_len: int = 400,
+) -> str:
+    """已写章节摘要/片段，供大纲生成锁定人物与剧情。"""
+    result = await db.execute(
+        select(Chapter)
+        .where(Chapter.book_id == book_id, Chapter.content != "")
+        .order_by(Chapter.order_index)
+        .limit(max_chapters)
+    )
+    lines: list[str] = []
+    for ch in result.scalars().all():
+        body = (ch.content or "").strip()
+        if "<" in body and ">" in body:
+            from app.services.book_export import html_to_plain
+
+            body = html_to_plain(body)
+        snippet = (ch.summary or body[:excerpt_len]).strip()
+        if snippet:
+            lines.append(f"- 第{ch.order_index}章《{ch.title or '未命名'}》：{snippet}")
+    return "\n".join(lines)
+
+
+def normalize_names_in_text(text: str, canonical_names: list[str], protagonist: str = "") -> str:
+    """将文本中与名册相近的误写替换为规范姓名（启发式）。"""
+    if not text or not canonical_names:
+        return text
+    out = text
+    names = sorted({n.strip() for n in canonical_names if n and len(n.strip()) >= 2}, key=len, reverse=True)
+    if protagonist and protagonist not in names:
+        names.insert(0, protagonist)
+    generic = ("男主", "女主", "主角", "少年", "青年", "男子", "女子", "他", "她")
+    if protagonist:
+        for g in generic:
+            if g in out and protagonist not in out:
+                out = out.replace(g, protagonist, 1)
+    return out
+
+
+def sanitize_outline_events(
+    events: list[str],
+    canonical_names: list[str],
+    protagonist: str = "",
+) -> list[str]:
+    return [normalize_names_in_text(str(e), canonical_names, protagonist) for e in events if str(e).strip()]
 
 
 def _guess_name_from_logline(logline: str) -> str:

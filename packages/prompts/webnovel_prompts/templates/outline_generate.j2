@@ -1,0 +1,48 @@
+将梗概展开为分卷分章大纲（JSON）。**人物姓名必须与下方名册完全一致**，禁止自造、改名或混用绰号当全名。
+
+书名：{{ title }}
+类型：{{ genre }}
+梗概：{{ logline }}
+世界观：{{ world_setting }}
+
+## 人物名册（大纲 core_events 中只能使用下列姓名）
+{% if protagonist_name %}
+**主角：{{ protagonist_name }}**（全书视角主角，不得换成他人）
+{% endif %}
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}{% if r.relations_text %}；关系：{{ r.relations_text }}{% endif %}{% if r.goals %}；目标：{{ r.goals }}{% endif %}
+{% else %}
+（人物表为空：大纲中先用梗概主角称呼，生成正文前请同步人物表）
+{% endfor %}
+
+{% if written_digest %}
+## 已写章节（须与下列摘要中人物姓名保持一致，不得写错或另起新名）
+{{ written_digest }}
+{% endif %}
+
+## 叙事逻辑观
+{{ narrative_logic_text }}
+
+{{ count_rule }}
+
+{% if user_feedback %}
+## 作者补充指引（高优先级）
+{{ user_feedback }}
+
+（若需分阶段规划，每行格式：`起始~末章：该阶段剧情重心`，例如 `1~30章：侯府生存+隐忍反击`）
+{% endif %}
+
+## 大纲质量要求
+- 每章 core_events 须写清「谁（名册姓名）为何做了什么、后果如何」。
+- 情绪曲线要有具体情感落点，非空泛标签。
+- 避免套路化分章。
+
+每章需包含：title、core_events（2–4条）、shuangdian_type、emotion_curve（3–5个节点）、target_words（约3000）。
+
+## 伏笔规划
+- 在 `foreshadowings` 中列出 3–8 条全书级伏笔（与梗概、叙事逻辑观一致）。
+- 每条含：description（具体可写进正文的悬念/暗线）、importance（high|medium|low）、plant_chapter_index（建议埋设章节序号，从 1 起，须在全书章节范围内；可不填）。
+- 重新规划大纲时须**全新设计**伏笔，勿沿用旧梗概外的无关悬念。
+
+输出格式（仅 JSON）：
+{"volumes":[{"title":"卷名","chapters":[{"title":"章名","core_events":[],"shuangdian_type":"","emotion_curve":[],"target_words":3000}]}],"foreshadowings":[{"description":"","importance":"medium","plant_chapter_index":1}]}

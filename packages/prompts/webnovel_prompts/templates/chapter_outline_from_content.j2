@@ -1,0 +1,23 @@
+根据本章**已写正文**，提炼本章大纲（JSON）。**人物姓名必须与名册一致**，禁止自造或改写姓名。
+
+## 人物名册
+{% if protagonist_name %}
+主角：{{ protagonist_name }}
+{% endif %}
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}{% if r.relations_text %}；{{ r.relations_text }}{% endif %}
+{% endfor %}
+
+## 本章信息
+- 章节序号：第 {{ order_index }} 章
+- 标题：{{ title }}
+
+## 正文
+{{ content }}
+
+请输出 JSON（仅 JSON，无其它文字）：
+{
+  "core_events": ["2-4条，每条写清名册中人物姓名与关键行动"],
+  "shuangdian_type": "本章爽点/张力类型（简短）",
+  "emotion_curve": ["3-5个具体情绪节点"]
+}

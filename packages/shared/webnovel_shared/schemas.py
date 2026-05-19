@@ -8,6 +8,48 @@ from webnovel_shared.constants import FeedbackRating, PolishLevel
 
 
 # --- Books ---
+class GenreItem(BaseModel):
+    label: str
+    description: str
+
+
+class GenreCatalogOut(BaseModel):
+    genres: list[GenreItem]
+
+
+class GenreSuggestRequest(BaseModel):
+    logline: str
+    title: str = ""
+
+
+class GenreCandidate(BaseModel):
+    genre: str
+    reason: str
+    confidence: float = 0.0
+
+
+class GenreSuggestOut(BaseModel):
+    recommended: str
+    candidates: list[GenreCandidate]
+
+
+class TitleSuggestRequest(BaseModel):
+    logline: str
+    genre: str = "玄幻"
+    title: str = ""
+
+
+class TitleCandidate(BaseModel):
+    title: str
+    reason: str
+    confidence: float = 0.0
+
+
+class TitleSuggestOut(BaseModel):
+    recommended: str
+    candidates: list[TitleCandidate]
+
+
 class BookCreate(BaseModel):
     title: str
     genre: str = "玄幻"
@@ -69,6 +111,22 @@ class ChapterGenerateRequest(BaseModel):
     word_count_min: int = 2500
     word_count_max: int = 4000
     resolve_foreshadowing_ids: list[UUID] = Field(default_factory=list)
+    stream: bool = True
+
+
+class ChapterClearOut(BaseModel):
+    """清空章节正文及关联衍生数据后的结果。"""
+    chapter: ChapterOut
+    stats: dict[str, int] = Field(default_factory=dict)
+
+
+class ChapterRegenerateRequest(BaseModel):
+    """根据作者意见对已有正文重新生成或定向修正。"""
+    user_feedback: str = Field(..., min_length=1, max_length=8000)
+    mode: str = "revise"  # revise | regenerate
+    temp_guidance: str = ""
+    word_count_min: int = 2500
+    word_count_max: int = 4000
     stream: bool = True
 
 
@@ -195,6 +253,33 @@ class QualityReport(BaseModel):
     overall_score: float
     dimensions: list[DimensionScore]
     suggestions: list[str] = Field(default_factory=list)
+
+
+class ReviewerVerdict(BaseModel):
+    """单个评审模型的打分与意见。"""
+    provider: str
+    model: str
+    label: str = ""
+    ok: bool = True
+    overall_score: float = 0.0
+    summary: str = ""
+    dimensions: list[DimensionScore] = Field(default_factory=list)
+    suggestions: list[str] = Field(default_factory=list)
+    error: str = ""
+
+
+class PeerReviewReport(BaseModel):
+    """多 AI 并行评审汇总。"""
+    target_type: str  # chapter | outline
+    target_id: UUID | None = None
+    creator_provider: str = ""
+    consensus_score: float = 0.0
+    reviews: list[ReviewerVerdict] = Field(default_factory=list)
+    merged_suggestions: list[str] = Field(default_factory=list)
+
+
+class ChapterPeerReviewRequest(BaseModel):
+    content: str | None = Field(None, description="不传则使用库中正文；可传编辑器当前文本")
 
 
 # --- Polish ---

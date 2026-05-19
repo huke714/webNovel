@@ -22,8 +22,9 @@ class ModelResponse:
 
 
 class ModelRouter:
-    def __init__(self, config_path: str | None = None):
+    def __init__(self, config_path: str | None = None, *, roles: dict[str, Any] | None = None):
         self._config = load_model_config(config_path)
+        self._roles = roles if roles is not None else self._config.get("roles") or {}
 
     def _route(self, task: TaskType) -> tuple[dict, dict | None]:
         routes = self._config.get("routes", {})
@@ -35,6 +36,34 @@ class ModelRouter:
                 "fallback": None,
             }
         return route.get("primary", {}), route.get("fallback")
+
+    def creator_provider(self) -> str:
+        return str(self._roles.get("creator_provider") or "deepseek")
+
+    def list_reviewers(self) -> list[dict[str, Any]]:
+        """返回已配置的评审模型列表（不含主创作模型）。"""
+        reviewers = self._roles.get("reviewers")
+        if isinstance(reviewers, list) and reviewers:
+            return [r for r in reviewers if isinstance(r, dict) and r.get("provider")]
+        return []
+
+    async def complete_with_spec(
+        self,
+        spec: dict[str, Any],
+        messages: list[dict[str, str]],
+        *,
+        temperature: float = 0.3,
+        max_tokens: int | None = 2048,
+        response_format: dict | None = None,
+    ) -> ModelResponse:
+        result = await self._call(spec, messages, temperature, max_tokens, response_format)
+        return ModelResponse(
+            content=result.content,
+            model=result.model,
+            provider=result.provider,
+            task=TaskType.CHAPTER_PEER_REVIEW,
+            usage=result.usage,
+        )
 
     async def complete(
         self,

@@ -1,25 +1,43 @@
 @echo off
+setlocal EnableExtensions
+set "RC=0"
 chcp 65001 >nul 2>&1
-title webNovel 一键重启
+title webNovel restart
 cd /d "%~dp0"
 
 echo.
 echo ========================================
-echo   AI 网文小说生成器 - 一键重启
+echo   webNovel restart
 echo ========================================
 echo.
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\restart-all.ps1" %*
-set EXITCODE=%ERRORLEVEL%
-
-if %EXITCODE% neq 0 (
-    echo.
-    echo [错误] 重启脚本退出码 %EXITCODE%
-    pause
-    exit /b %EXITCODE%
+where powershell.exe >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] powershell.exe not found in PATH
+    goto :finish
 )
 
+if not exist "%~dp0scripts\restart-all.ps1" (
+    echo [ERROR] scripts\restart-all.ps1 not found
+    set "RC=1"
+    goto :finish
+)
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\restart-all.ps1" %*
+set "RC=%ERRORLEVEL%"
+
 echo.
-echo 本窗口可关闭；服务在新建的 PowerShell 窗口中运行。
-timeout /t 5 >nul
-exit /b 0
+if not "%RC%"=="0" (
+    echo [ERROR] restart failed, exit code %RC%
+    echo Check message above. Try: powershell -File scripts\restart-all.ps1
+) else (
+    echo OK. Service windows should open. This window can close after a key press.
+    echo   Web http://localhost:3000
+    echo   API http://localhost:8000/docs
+)
+
+:finish
+if not defined RC set "RC=1"
+echo.
+pause
+endlocal & exit /b %RC%

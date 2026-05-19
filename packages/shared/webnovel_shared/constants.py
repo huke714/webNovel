@@ -16,6 +16,10 @@ class TaskType(StrEnum):
     NARRATIVE_LOGIC_STUDY = "narrative_logic_study"
     CHARACTER_GENERATE = "character_generate"
     CONFLICT_IDEAS = "conflict_ideas"
+    GENRE_SUGGEST = "genre_suggest"
+    TITLE_SUGGEST = "title_suggest"
+    CHAPTER_PEER_REVIEW = "chapter_peer_review"
+    OUTLINE_PEER_REVIEW = "outline_peer_review"
 
 
 class QualityDimension(StrEnum):

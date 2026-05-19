@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # AI 网文小说生成器
 
 基于 PRD 的 Monorepo：Next.js 前端 + FastAPI 后端 + Celery 异步任务 + PostgreSQL/ChromaDB。
@@ -42,3 +43,7 @@ npm run dev:web            # 终端 3
 ```
 
 完整步骤、环境变量表与排错见 **[docs/配置指南.md](docs/配置指南.md)**。
+=======
+# webNovel
+webNovel
+>>>>>>> ab8d75e5c05233ad3ed28deea1b727b9b2430371

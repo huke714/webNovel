@@ -16,26 +16,9 @@ from app.vector_store import get_vector_store
 from webnovel_model_router import ModelRouter
 from webnovel_prompts import render_template
 from webnovel_shared.constants import TaskType
+from webnovel_shared.genres import genre_playbook
 
 LOGIC_VERSION = 2
-
-_GENRE_PLAYBOOK: dict[str, str] = {
-    "玄幻": (
-        "升级与境界体系清晰；主线目标（复仇/登顶/守护）尽早确立；"
-        "金手指不宜过早无敌；势力格局由小到大；每卷有明确阶段 Boss 与收获。"
-    ),
-    "仙侠": "因果与天道规则自洽；修炼资源有代价；宗门/散修身份驱动冲突；情感线与大道选择形成张力。",
-    "都市": "现实规则+一条超规设定；阶层/资源/人脉冲突可感知；打脸节奏快；职业或身份标签清晰。",
-    "科幻": "核心科技/世界观一条主规则；代价与限制明确；探索或生存压力递进；设定为情节服务。",
-    "历史": "时代背景约束人物选择；权谋或战争有因果；小人物卷入大事件；细节考据服务于爽点。",
-    "言情": "情感动机链完整；误会与和解有逻辑；配角推动关系转折；情绪曲线细腻。",
-    "悬疑": "线索公平呈现；反转有伏笔；节奏张弛有度；真相与人物动机统一。",
-}
-
-_DEFAULT_PLAYBOOK = (
-    "尽早让读者在意主角（情感抓手清晰）；因果链驱动情节，爽点源于人物处境而非硬塞；"
-    "伏笔早埋晚收；重行动与对话、轻辞藻堆砌；避免套路泛滥与为爽而爽。"
-)
 
 
 async def fetch_reference_fragments(
@@ -102,13 +85,6 @@ async def fetch_reference_fragments(
             )
 
     return out[:limit]
-
-
-def genre_playbook(genre: str) -> str:
-    for key, text in _GENRE_PLAYBOOK.items():
-        if key in (genre or ""):
-            return text
-    return _DEFAULT_PLAYBOOK
 
 
 def format_narrative_logic_text(logic: dict[str, Any] | None) -> str:

@@ -25,24 +25,59 @@ from app.models import (
 )
 
 
+async def _delete_chapters_and_related(db: AsyncSession, chapter_ids: list[uuid.UUID]) -> None:
+    if not chapter_ids:
+        return
+    ids = chapter_ids
+    await db.execute(delete(CharacterState).where(CharacterState.chapter_id.in_(ids)))
+    await db.execute(delete(GenerationRun).where(GenerationRun.chapter_id.in_(ids)))
+    await db.execute(delete(FeedbackAnnotation).where(FeedbackAnnotation.chapter_id.in_(ids)))
+    await db.execute(delete(ChapterSummary).where(ChapterSummary.chapter_id.in_(ids)))
+    await db.execute(delete(Chapter).where(Chapter.id.in_(ids)))
+
+
+async def clear_chapters_from_order(
+    db: AsyncSession, book_id: uuid.UUID, from_order_index: int
+) -> int:
+    """删除 order_index >= from_order_index 的全部章节，返回删除数。"""
+    result = await db.execute(
+        select(Chapter.id).where(
+            Chapter.book_id == book_id,
+            Chapter.order_index >= from_order_index,
+        )
+    )
+    ids = [row[0] for row in result.all()]
+    await _delete_chapters_and_related(db, ids)
+    await db.flush()
+    return len(ids)
+
+
+async def clear_chapters_in_range(
+    db: AsyncSession, book_id: uuid.UUID, start_order: int, end_order: int
+) -> int:
+    """删除 order_index 在 [start_order, end_order] 内的章节，返回删除数。"""
+    result = await db.execute(
+        select(Chapter.id).where(
+            Chapter.book_id == book_id,
+            Chapter.order_index >= start_order,
+            Chapter.order_index <= end_order,
+        )
+    )
+    ids = [row[0] for row in result.all()]
+    await _delete_chapters_and_related(db, ids)
+    await db.flush()
+    return len(ids)
+
+
 async def clear_outline(db: AsyncSession, book_id: uuid.UUID) -> int:
     """删除本书全部分卷与章节及相关记录，返回删除的章节数。"""
     chapter_ids_subq = select(Chapter.id).where(Chapter.book_id == book_id)
 
-    await db.execute(
-        update(Foreshadowing)
-        .where(Foreshadowing.book_id == book_id)
-        .values(planted_chapter_id=None, resolved_chapter_id=None)
-    )
-    await db.execute(delete(CharacterState).where(CharacterState.chapter_id.in_(chapter_ids_subq)))
-    await db.execute(delete(GenerationRun).where(GenerationRun.chapter_id.in_(chapter_ids_subq)))
-    await db.execute(delete(FeedbackAnnotation).where(FeedbackAnnotation.chapter_id.in_(chapter_ids_subq)))
-    await db.execute(delete(ChapterSummary).where(ChapterSummary.chapter_id.in_(chapter_ids_subq)))
-
+    await db.execute(delete(Foreshadowing).where(Foreshadowing.book_id == book_id))
     count_r = await db.execute(select(Chapter.id).where(Chapter.book_id == book_id))
-    count = len(count_r.all())
-
-    await db.execute(delete(Chapter).where(Chapter.book_id == book_id))
+    ids = [row[0] for row in count_r.all()]
+    count = len(ids)
+    await _delete_chapters_and_related(db, ids)
     await db.execute(delete(Volume).where(Volume.book_id == book_id))
     await db.flush()
     return count

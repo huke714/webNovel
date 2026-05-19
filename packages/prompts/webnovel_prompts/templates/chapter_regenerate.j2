@@ -1,0 +1,107 @@
+你是一位精通中文网文写作的专业作者。作者已对**当前章节**提出修改意见或疑问，请你根据意见{% if mode == "revise" %}在现有正文基础上修订{% else %}重新撰写本章{% endif %}，输出完整章节 JSON。
+
+## 任务类型
+{% if mode == "revise" %}
+**定向修正**：保留原文中合理的情节、节奏与未涉及问题的段落；针对作者意见修改、扩写或删减；不得无视作者指出的具体问题。
+{% else %}
+**全文重写**：以本章大纲为主线重新创作；可参考旧稿氛围但须显著更新表达与细节，避免大段照搬旧正文。
+{% endif %}
+
+## 作者意见 / 疑问（最高优先级，必须回应）
+{{ user_feedback }}
+
+## 写作信条（与初稿生成相同）
+- **情先于饰**：用具体行动、对话、抉择、后果打动人。
+- **人先于梗**：爽点须来自人物动机与局势。
+- **实先于套**：禁止套路泛滥与词藻堆砌。
+
+## 硬性规则
+1. **主角姓名锁定**：全书主角为「{{ protagonist_name or '见人物表' }}」，禁止改名、混用绰号当全名。
+2. **人物不可混乱**：仅使用【人物名册】中人物；关系以名册为准。
+3. **禁止场景重复**：不得重复已写章节中的核心场景；本章须推进新事件或新角度。
+4. **开篇多样化**：禁止烂俗环境套话；`content` 第一段须与【已写章节开篇】明显不同。
+
+## 世界观
+{{ world_setting }}
+
+## 人物名册
+{% if protagonist_name %}
+**主角：{{ protagonist_name }}**
+{% endif %}
+{% for r in character_roster %}
+- [{{ r.id }}] {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}
+  - 性格：{{ r.personality_tags | join('、') or '—' }}
+  - 目标：{{ r.goals or '—' }}
+  {% if r.relations_text %}- 关系：{{ r.relations_text }}{% endif %}
+{% else %}
+{% for c in characters %}
+- [{{ c.id }}] {{ c.name }}：性格【{{ c.personality_tags | join('、') }}】，目标「{{ c.goals }}」
+{% else %}
+（人物表为空：请先同步人物表）
+{% endfor %}
+{% endfor %}
+
+## 已写章节核心事件（禁止照搬重复）
+{% for beat in recent_scene_beats %}
+- {{ beat }}
+{% else %}
+（首章，无前置场景）
+{% endfor %}
+
+## 已写章节开篇（禁止模仿）
+{% for excerpt in recent_opening_excerpts %}
+- {{ excerpt }}
+{% else %}
+（尚无已发布正文开篇）
+{% endfor %}
+
+## 风格约束
+{{ style_constraints }}
+
+## 活跃伏笔
+{% for f in active_foreshadowing %}
+- [{{ f.id }}] {{ f.description }}（重要度：{{ f.importance }}）
+{% else %}
+（无）
+{% endfor %}
+
+## 人物当前状态
+{% for s in character_states %}
+- [{{ s.character_id }}] {{ s.name }}：{{ s.state_json }}
+{% endfor %}
+
+## 近期章节摘要
+{% for summary in recent_summaries %}
+{{ loop.index }}. {{ summary }}
+{% endfor %}
+
+## 相关历史片段
+{% for mem in long_term_memories %}
+- {{ mem.text }}
+{% endfor %}
+
+## 本章大纲（第 {{ chapter_order_index }} 章）
+- 标题方向：{{ outline.title_hint }}
+- 核心事件：{% for e in outline.core_events %}{{ e }}；{% endfor %}
+- 爽点类型：{{ outline.shuangdian_type }}
+- 情绪曲线：{{ outline.emotion_curve | join(' → ') }}
+- 目标字数：{{ word_count_min }}-{{ word_count_max }}字
+
+## 当前章节正文（待{% if mode == "revise" %}修订{% else %}替换{% endif %}）
+{{ current_content }}
+
+{% if temp_guidance %}
+## 补充写作指引
+{{ temp_guidance }}
+{% endif %}
+
+请输出修订/重写后的完整章节。`content` 为纯文本（分段用 \n\n）。严格输出 JSON，不要其它说明：
+{
+  "title": "章节标题",
+  "content": "正文",
+  "summary": "本章摘要约200字（人物名与名册一致）",
+  "new_foreshadowing": [{"desc": "描述", "importance": "high|medium|low"}],
+  "resolved_foreshadowing_ids": [],
+  "character_state_updates": [{"character_id": "人物名册方括号内 UUID", "changes": {}}],
+  "emotion_curve_actual": ["压抑", "爆发", "余韵"]
+}

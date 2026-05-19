@@ -1,3 +1,6 @@
+export { BOOK_GENRES, type GenreItem, type GenreSuggestResult } from "./genres";
+export { type TitleSuggestResult } from "./titles";
+
 export type Book = {
   id: string;
   title: string;
@@ -35,6 +38,27 @@ export type QualityReport = {
   overall_score: number;
   dimensions: { dimension: string; score: number; details: string; passed: boolean }[];
   suggestions: string[];
+};
+
+export type ReviewerVerdict = {
+  provider: string;
+  model: string;
+  label: string;
+  ok: boolean;
+  overall_score: number;
+  summary: string;
+  dimensions: { dimension: string; score: number; details: string; passed: boolean }[];
+  suggestions: string[];
+  error: string;
+};
+
+export type PeerReviewReport = {
+  target_type: string;
+  target_id: string | null;
+  creator_provider: string;
+  consensus_score: number;
+  reviews: ReviewerVerdict[];
+  merged_suggestions: string[];
 };
 
 export type PolishLevel = "l1" | "l2" | "l3" | "l4";

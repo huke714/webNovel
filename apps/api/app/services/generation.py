@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
+
+logger = logging.getLogger(__name__)
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -15,12 +18,18 @@ from webnovel_prompts import render_template
 from webnovel_shared.constants import TaskType
 from pydantic import ValidationError
 
-from webnovel_shared.schemas import ChapterGenerateRequest, ChapterGenerateResult
+from webnovel_shared.schemas import (
+    ChapterGenerateRequest,
+    ChapterGenerateResult,
+    ChapterRegenerateRequest,
+)
+from app.services.book_export import html_to_plain
 from webnovel_model_router import ModelRouter
 
 from app.config import get_settings
 from app.models import Chapter, Character, GenerationRun
 from app.services.character_roster import ensure_story_cast
+from app.services.chapter_outline_sync import sync_chapter_outline_from_content
 from app.services.consistency import ConsistencyService
 from app.services.memory import MemoryService
 from app.vector_store import prompt_hash
@@ -90,7 +99,7 @@ class GenerationService:
         chapter_id: uuid.UUID,
         req: ChapterGenerateRequest,
     ) -> AsyncIterator[str]:
-        chapter, book_id, prompt, _characters = await self._build_prompt(chapter_id, req)
+        _chapter, _book_id, prompt, _characters = await self._build_prompt(chapter_id, req)
         stream = await self.router.complete(
             TaskType.CHAPTER_GENERATE,
             [
@@ -102,6 +111,94 @@ class GenerationService:
         )
         async for token in stream:
             yield token
+
+    async def regenerate(
+        self,
+        chapter_id: uuid.UUID,
+        req: ChapterRegenerateRequest,
+    ) -> ChapterGenerateResult:
+        chapter, book_id, prompt, characters = await self._build_regenerate_prompt(chapter_id, req)
+        run = GenerationRun(chapter_id=chapter_id, status="running", prompt_hash=prompt_hash(prompt))
+        self.db.add(run)
+        await self.db.flush()
+
+        last_error: Exception | None = None
+        temp = 0.55 if req.mode == "revise" else 0.75
+        for attempt, t in enumerate([temp, max(0.35, temp - 0.2)]):
+            try:
+                resp = await self.router.complete(
+                    TaskType.CHAPTER_GENERATE,
+                    [
+                        {"role": "system", "content": CHAPTER_GENERATE_SYSTEM},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=t,
+                    response_format={"type": "json_object"},
+                )
+                result = _parse_chapter_result(resp.content, characters)
+                run.status = "completed"
+                run.raw_llm_json = result.model_dump()
+                run.model_id = f"{resp.provider}/{resp.model}"
+                run.token_usage = resp.usage
+                meta = dict(chapter.generation_meta or {})
+                meta["last_regenerate_mode"] = req.mode
+                meta["last_user_feedback"] = req.user_feedback[:500]
+                chapter.generation_meta = meta
+                await self._apply_generation_result(
+                    chapter,
+                    book_id,
+                    chapter_id,
+                    result,
+                    model_id=run.model_id,
+                    prompt_hash=run.prompt_hash,
+                    token_usage=resp.usage,
+                )
+                return result
+            except (ValueError, ValidationError):
+                run.status = "failed"
+                raise
+            except Exception as e:
+                last_error = e
+                run.status = "retry"
+        run.status = "failed"
+        raise RuntimeError(_format_generation_error(last_error))
+
+    async def regenerate_stream(
+        self,
+        chapter_id: uuid.UUID,
+        req: ChapterRegenerateRequest,
+    ) -> AsyncIterator[str]:
+        _chapter, _book_id, prompt, _characters = await self._build_regenerate_prompt(chapter_id, req)
+        temp = 0.55 if req.mode == "revise" else 0.75
+        stream = await self.router.complete(
+            TaskType.CHAPTER_GENERATE,
+            [
+                {"role": "system", "content": CHAPTER_GENERATE_SYSTEM},
+                {"role": "user", "content": prompt},
+            ],
+            stream=True,
+            temperature=temp,
+        )
+        async for token in stream:
+            yield token
+
+    async def complete_regenerate_from_stream_buffer(
+        self,
+        chapter_id: uuid.UUID,
+        req: ChapterRegenerateRequest,
+        raw_json: str,
+    ) -> ChapterGenerateResult:
+        result = await self.db.execute(select(Chapter).where(Chapter.id == chapter_id))
+        chapter = result.scalar_one()
+        await ensure_story_cast(self.db, chapter.book_id)
+        characters = await self._load_characters(chapter.book_id)
+        parsed = _parse_chapter_result(raw_json, characters)
+        meta = dict(chapter.generation_meta or {})
+        meta["last_regenerate_mode"] = req.mode
+        meta["last_user_feedback"] = req.user_feedback[:500]
+        chapter.generation_meta = meta
+        await self._apply_generation_result(chapter, chapter.book_id, chapter_id, parsed)
+        return parsed
 
     async def complete_from_stream_buffer(
         self,
@@ -163,6 +260,17 @@ class GenerationService:
         chapter.generation_meta = meta
         result.consistency_issues = issues
         result.consistency_auto_fixed = auto_fixed
+        if (chapter.content or "").strip():
+            try:
+                await sync_chapter_outline_from_content(
+                    self.db, chapter_id, router=self.router
+                )
+            except Exception as e:
+                logger.warning(
+                    "sync chapter outline after generation failed chapter_id=%s: %s",
+                    chapter_id,
+                    e,
+                )
 
     async def _build_prompt(
         self,
@@ -205,6 +313,57 @@ class GenerationService:
             resolve_foreshadowing_ids=[str(i) for i in req.resolve_foreshadowing_ids],
         )
         return chapter, chapter.book_id, prompt, list(characters)
+
+    async def _build_regenerate_prompt(
+        self,
+        chapter_id: uuid.UUID,
+        req: ChapterRegenerateRequest,
+    ) -> tuple[Chapter, uuid.UUID, str, list[Character]]:
+        result = await self.db.execute(select(Chapter).where(Chapter.id == chapter_id))
+        chapter = result.scalar_one()
+        current = html_to_plain(chapter.content or "").strip()
+        if not current:
+            raise ValueError("章节正文为空，请先撰写或生成本章后再重新生成")
+
+        mode = req.mode if req.mode in ("revise", "regenerate") else "revise"
+        feedback = (req.user_feedback or "").strip()
+        if not feedback:
+            raise ValueError("请填写修改意见或疑问")
+
+        await ensure_story_cast(self.db, chapter.book_id)
+        ctx = await self.memory.build_context(chapter.book_id, chapter_id)
+        characters = await self._load_characters(chapter.book_id)
+        critical = ctx.critical
+        outline = chapter.outline_snapshot or {}
+        prompt = render_template(
+            "chapter_regenerate.j2",
+            mode=mode,
+            user_feedback=feedback,
+            current_content=current[:16000],
+            world_setting=critical.get("world_setting", ""),
+            characters=characters,
+            character_roster=critical.get("character_roster", []),
+            protagonist_name=critical.get("protagonist_name", ""),
+            recent_scene_beats=critical.get("recent_scene_beats", []),
+            recent_opening_excerpts=critical.get("recent_opening_excerpts", []),
+            chapter_order_index=chapter.order_index,
+            style_constraints=json.dumps(critical.get("style_constraints", {}), ensure_ascii=False),
+            active_foreshadowing=critical.get("foreshadowings", []),
+            character_states=critical.get("character_states", []),
+            recent_summaries=ctx.short_term,
+            long_term_memories=ctx.long_term,
+            outline={
+                "title_hint": chapter.title or f"第{chapter.order_index}章",
+                "core_events": outline.get("core_events", []),
+                "shuangdian_type": outline.get("shuangdian_type", ""),
+                "emotion_curve": outline.get("emotion_curve", []),
+            },
+            word_count_min=req.word_count_min,
+            word_count_max=req.word_count_max,
+            temp_guidance=(req.temp_guidance or "").strip(),
+        )
+        return chapter, chapter.book_id, prompt, list(characters)
+
 
 def _format_generation_error(err: Exception | None) -> str:
     if err is None:

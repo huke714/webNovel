@@ -107,46 +107,29 @@ def check_feedback_training():
 @celery_app.task(name="export_book_task")
 def export_book_task(book_id: str, fmt: str = "txt"):
     from app.models import Book, Chapter
+    from app.services.book_export import build_book_export, chapter_plain, safe_export_basename
 
     with _session() as db:
         book = db.get(Book, uuid.UUID(book_id))
         if not book:
             return {"error": "book not found"}
-        chapters = (
-            db.execute(
-                select(Chapter)
-                .where(Chapter.book_id == book.id)
-                .order_by(Chapter.order_index)
+        chapters = [
+            c
+            for c in db.execute(
+                select(Chapter).where(Chapter.book_id == book.id).order_by(Chapter.order_index)
             )
             .scalars()
             .all()
-        )
+            if chapter_plain(c)
+        ]
+        if not chapters:
+            return {"error": "no chapters with content"}
+        data, filename, _ = build_book_export(book, chapters, fmt)
         out_dir = TRAINING_OUTPUT_DIR / "exports"
         out_dir.mkdir(parents=True, exist_ok=True)
-        safe_title = "".join(c if c.isalnum() else "_" for c in book.title)[:50]
-        if fmt == "md":
-            path = out_dir / f"{safe_title}.md"
-            lines = [f"# {book.title}\n", f"> {book.logline}\n"]
-            for ch in chapters:
-                lines.append(f"\n## {ch.title}\n\n{ch.content}\n")
-            path.write_text("\n".join(lines), encoding="utf-8")
-        elif fmt == "docx":
-            from docx import Document
-
-            doc = Document()
-            doc.add_heading(book.title, 0)
-            for ch in chapters:
-                doc.add_heading(ch.title, level=1)
-                doc.add_paragraph(ch.content)
-            path = out_dir / f"{safe_title}.docx"
-            doc.save(path)
-        else:
-            path = out_dir / f"{safe_title}.txt"
-            lines = [book.title, "=" * len(book.title), ""]
-            for ch in chapters:
-                lines.extend([ch.title, "-" * len(ch.title), ch.content, ""])
-            path.write_text("\n".join(lines), encoding="utf-8")
-        return {"file_path": str(path), "format": fmt}
+        path = out_dir / filename
+        path.write_bytes(data)
+        return {"file_path": str(path), "format": fmt, "basename": safe_export_basename(book.title)}
 
 
 @celery_app.task(name="batch_quality_eval")

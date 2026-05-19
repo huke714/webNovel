@@ -3,16 +3,42 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import type { Book, Chapter, Foreshadowing } from "@webnovel/shared";
+import type { Book, Chapter, Foreshadowing, PeerReviewReport } from "@webnovel/shared";
+import { PeerReviewPanel } from "@/components/PeerReviewPanel";
 import { api } from "@/lib/api";
 import { ChapterEditor } from "@/components/ChapterEditor";
 import { AiHub } from "@/components/AiHub";
 import { NarrativeLogicPanel } from "@/components/NarrativeLogicPanel";
+import { BookExportPanel } from "@/components/BookExportPanel";
+import { ChapterNavigator, ChapterOutlineList } from "@/components/ChapterNavigator";
+import { OutlinePlanPanel, type OutlinePlan } from "@/components/OutlinePlanPanel";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
 
 type Tab = "ai" | "write" | "outline" | "world" | "foreshadowing" | "settings";
 
 const TAB_KEYS: Tab[] = ["ai", "write", "outline", "world", "foreshadowing", "settings"];
+
+function suggestReviseFromOrder(chapters: Chapter[]) {
+  let lastWritten = 0;
+  for (const c of chapters) {
+    if ((c.content || "").trim() || (c.summary || "").trim()) {
+      lastWritten = Math.max(lastWritten, c.order_index);
+    }
+  }
+  return lastWritten > 0 ? lastWritten + 1 : 1;
+}
+
+/** 从「1~30章：主题」等行推断末章序号，用于自动对齐目标章节数 */
+function inferChapterCountFromArcs(text: string): number | null {
+  const re = /^\s*(?:第)?(\d+)\s*[~～\-—至到]\s*(?:第)?(\d+)\s*章?\s*[：:]/gm;
+  let maxEnd = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const end = parseInt(m[2], 10);
+    if (end > maxEnd) maxEnd = end;
+  }
+  return maxEnd > 0 ? maxEnd : null;
+}
 
 export default function BookWorkspacePage() {
   const { id } = useParams<{ id: string }>();
@@ -23,10 +49,16 @@ export default function BookWorkspacePage() {
   const [activeChapter, setActiveChapter] = useState<Chapter | null>(null);
   const [tab, setTab] = useState<Tab>("write");
   const [outlineChapterCount, setOutlineChapterCount] = useState(30);
+  const [outlineFeedback, setOutlineFeedback] = useState("");
+  const [outlineReviseFrom, setOutlineReviseFrom] = useState(1);
+  const [outlineReviseAutoAfterWritten, setOutlineReviseAutoAfterWritten] = useState(true);
   const action = useActionFeedback();
   const [activeBtn, setActiveBtn] = useState<string | null>(null);
   const [chapterGenerating, setChapterGenerating] = useState(false);
+  const [outlinePeerReview, setOutlinePeerReview] = useState<PeerReviewReport | null>(null);
+  const [outlinePlan, setOutlinePlan] = useState<OutlinePlan | null>(null);
   const actionBusy = action.status?.phase === "loading";
+  const hasArcLines = inferChapterCountFromArcs(outlineFeedback) != null;
 
   const runBtn = async (
     key: string,
@@ -43,14 +75,21 @@ export default function BookWorkspacePage() {
   };
 
   const load = async () => {
-    const [b, chs, fs] = await Promise.all([
+    const [b, chs, fs, plan] = await Promise.all([
       api.get<Book>(`/books/${id}`),
       api.get<Chapter[]>(`/books/${id}/chapters`),
       api.get<Foreshadowing[]>(`/books/${id}/foreshadowing`),
+      api.get<OutlinePlan | null>(`/books/${id}/outline/plan`).catch(() => null),
     ]);
+    setOutlinePlan(plan);
     setBook(b);
     setChapters(chs);
+    setOutlineReviseFrom(suggestReviseFromOrder(chs));
     setForeshadowings(fs);
+    const target = b.metadata?.target_chapter_count;
+    if (typeof target === "number" && target >= 5 && target <= 300) {
+      setOutlineChapterCount(target);
+    }
     if (!activeChapter && chs.length) setActiveChapter(chs[0]);
   };
 
@@ -84,21 +123,53 @@ export default function BookWorkspacePage() {
     );
 
   const generateOutline = async (regenerate = false) => {
-    const count = outlineChapterCount;
-    if (!Number.isFinite(count) || count < 5 || count > 200) {
-      action.setStatus({ phase: "error", message: "章节数须在 5–200 之间" });
+    const feedback = outlineFeedback.trim();
+    const inferred = inferChapterCountFromArcs(feedback);
+    if (inferred != null && !regenerate) {
+      action.setStatus({
+        phase: "error",
+        message: "已识别分阶段规划，请使用下方「解析生成计划」后逐阶段生成，避免一次性请求超时",
+      });
+      return;
+    }
+    if (inferred != null && regenerate) {
+      if (
+        !confirm(
+          "检测到分阶段规划。一次性重新生成全书可能因耗时而失败，建议使用「分阶段生成计划」。仍要一次性重新生成？"
+        )
+      ) {
+        return;
+      }
+    }
+    let count = outlineChapterCount;
+    if (inferred != null && (!Number.isFinite(count) || count < inferred)) {
+      count = inferred;
+    }
+    if (!Number.isFinite(count) || count < 5 || count > 300) {
+      action.setStatus({
+        phase: "error",
+        message: inferred
+          ? `章节数须在 5–300 之间（分阶段规划末章为 ${inferred}，请将目标章节数设为 ${inferred}）`
+          : "章节数须在 5–300 之间",
+      });
       return;
     }
     const msg = regenerate
-      ? `将清空现有章节与正文，并重新 AI 生成约 ${count} 章大纲。确定继续？`
-      : `将替换现有大纲结构，并 AI 生成约 ${count} 章。确定继续？`;
+      ? feedback
+        ? `将清空现有章节、正文与伏笔，并按您的意见重新生成约 ${count} 章大纲。确定继续？`
+        : `将清空现有章节、正文与伏笔，并重新 AI 生成约 ${count} 章大纲（含新伏笔规划）。确定继续？`
+      : `将替换现有大纲结构、清空伏笔，并 AI 生成约 ${count} 章。确定继续？`;
     if (!confirm(msg)) return;
-    const body = { replace: true, chapter_count: count };
+    const body = {
+      replace: true,
+      chapter_count: count,
+      user_feedback: feedback,
+    };
     await runBtn(
       regenerate ? "outline-regen" : "outline-gen",
       regenerate
-        ? `正在学习参考作品并生成 ${count} 章大纲…`
-        : `正在学习参考作品并 AI 生成 ${count} 章大纲…`,
+        ? `正在按您的分阶段规划重新生成 ${count} 章大纲（长篇约需数分钟，请勿关闭页面）…`
+        : `正在 AI 生成 ${count} 章大纲（长篇约需数分钟，请勿关闭页面）…`,
       async () => {
         const res = regenerate
           ? await api.post<{ chapter_count: number; target_chapter_count?: number }>(
@@ -110,9 +181,89 @@ export default function BookWorkspacePage() {
               body
             );
         await load();
-        return `大纲已生成，共 ${res.chapter_count} 章${
-          res.target_chapter_count ? `（目标 ${res.target_chapter_count} 章）` : ""
-        }`;
+        const target = res.target_chapter_count;
+        if (target && res.chapter_count === target) {
+          return `大纲已生成，共 ${res.chapter_count} 章（与设定一致）`;
+        }
+        if (target) {
+          return `大纲已生成 ${res.chapter_count} 章（目标 ${target} 章）`;
+        }
+        return `大纲已生成，共 ${res.chapter_count} 章`;
+      }
+    );
+  };
+
+  const reviseOutline = async (tailOnly: boolean) => {
+    const feedback = outlineFeedback.trim();
+    if (!feedback) {
+      action.setStatus({ phase: "error", message: "请填写大纲修改意见" });
+      return;
+    }
+    if (!chapters.length) {
+      action.setStatus({ phase: "error", message: "请先生成全书大纲" });
+      return;
+    }
+    const maxOrder = Math.max(...chapters.map((c) => c.order_index));
+    if (tailOnly) {
+      const from = outlineReviseAutoAfterWritten
+        ? suggestReviseFromOrder(chapters)
+        : outlineReviseFrom;
+      if (from > maxOrder) {
+        action.setStatus({
+          phase: "error",
+          message: "起始章已超过全书末章，请调小「从第几章起」或先写更多前文",
+        });
+        return;
+      }
+      if (from <= 1) {
+        if (
+          !confirm(
+            "当前尚无已写正文，将修订全书大纲（与「修正全书大纲」相同）。若只想改后半部分，请先取消勾选「从已写正文之后续改」并指定起始章。继续？"
+          )
+        ) {
+          return;
+        }
+      } else if (!confirm(`将锁定第 1–${from - 1} 章大纲与正文，仅修订第 ${from} 章及之后。确定继续？`)) {
+        return;
+      }
+    }
+    await runBtn(
+      tailOnly ? "outline-revise-tail" : "outline-revise",
+      tailOnly
+        ? "正在保留前文、修订后续大纲…"
+        : "正在根据您的意见修订全书大纲…",
+      async () => {
+        const body = tailOnly
+          ? {
+              user_feedback: feedback,
+              refresh_foreshadowings: true,
+              ...(outlineReviseAutoAfterWritten
+                ? { auto_from_after_written: true }
+                : { from_order_index: outlineReviseFrom }),
+            }
+          : { user_feedback: feedback, refresh_foreshadowings: true };
+        const res = await api.post<{
+          message: string;
+          revised_from_order?: number;
+        }>(`/books/${id}/outline/revise`, body);
+        await load();
+        return res.message;
+      }
+    );
+  };
+
+  const runOutlinePeerReview = async () => {
+    if (chapters.length === 0) {
+      action.setStatus({ phase: "error", message: "请先生成大纲" });
+      return;
+    }
+    await runBtn(
+      "outline-peer-review",
+      "正在调用各评审 AI 评审全书大纲…",
+      async () => {
+        const report = await api.post<PeerReviewReport>(`/books/${id}/outline/peer-review`);
+        setOutlinePeerReview(report);
+        return `大纲评审完成，综合 ${report.consensus_score.toFixed(1)}`;
       }
     );
   };
@@ -156,14 +307,32 @@ export default function BookWorkspacePage() {
     );
   };
 
-  const exportBook = (format: string) =>
+  const generatedCount = chapters.filter((c) => (c.content || "").trim()).length;
+
+  const exportBook = (format: "txt" | "md" | "docx") =>
     runBtn(
       `export-${format}`,
-      `正在提交 ${format.toUpperCase()} 导出任务…`,
+      `正在导出正文 ${format.toUpperCase()}…`,
       async () => {
-        await api.post("/export", { book_id: id, format });
-      },
-      "导出任务已加入队列，完成后可在后台查看"
+        await api.download(
+          `/books/${id}/export?format=${format}&only_generated=true`,
+          `${book?.title || "book"}.${format}`
+        );
+        return `已下载 ${generatedCount} 章正文（${format.toUpperCase()}）`;
+      }
+    );
+
+  const exportOutline = (format: "txt" | "md" | "docx") =>
+    runBtn(
+      `export-outline-${format}`,
+      `正在导出目录大纲 ${format.toUpperCase()}…`,
+      async () => {
+        await api.download(
+          `/books/${id}/export-outline?format=${format}`,
+          `${book?.title || "book"}_目录大纲.${format}`
+        );
+        return `已下载全书目录大纲（${chapters.length} 章，${format.toUpperCase()}）`;
+      }
     );
 
   const syncCharacters = async () => {
@@ -222,6 +391,21 @@ export default function BookWorkspacePage() {
 
       <main style={{ flex: 1, padding: "1rem 1.5rem" }}>
         <ActionStatusBar status={action.status} onDismiss={action.clear} />
+        {chapterGenerating && tab !== "write" && activeChapter && (
+          <div
+            className="action-status action-status--loading"
+            style={{ marginBottom: "1rem" }}
+            role="status"
+          >
+            <span className="spinner" aria-hidden />
+            <span style={{ flex: 1 }}>
+              正在生成「{activeChapter.title || `第${activeChapter.order_index}章`}」正文，可切换页面查看，生成不会中断
+            </span>
+            <button type="button" className="btn btn-primary" style={{ fontSize: "0.8rem" }} onClick={() => setTabAndUrl("write")}>
+              回到写作
+            </button>
+          </div>
+        )}
         {tab === "ai" && (
           <AiHub
             bookId={id}
@@ -230,38 +414,35 @@ export default function BookWorkspacePage() {
           />
         )}
 
-        {tab === "write" && !activeChapter && (
+        {tab === "write" && !chapterGenerating && !activeChapter && (
           <div className="card">
             <p style={{ color: "var(--muted)" }}>暂无章节，请先到「大纲」生成或重置章节结构。</p>
           </div>
         )}
 
-        {tab === "write" && activeChapter && (
-          <div>
-            <div style={{ marginBottom: "0.75rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-              {chapters.map((ch) => (
-                <button
-                  key={ch.id}
-                  className={`btn ${ch.id === activeChapter.id ? "btn-primary" : "btn-ghost"}`}
-                  disabled={chapterGenerating && ch.id !== activeChapter.id}
-                  title={chapterGenerating && ch.id !== activeChapter.id ? "生成进行中，请稍后再切换章节" : undefined}
-                  onClick={() => {
-                    if (chapterGenerating && ch.id !== activeChapter.id) return;
-                    setActiveChapter(ch);
-                  }}
-                >
-                  {ch.title || `第${ch.order_index}章`}
-                </button>
-              ))}
-            </div>
+        {(tab === "write" || chapterGenerating) && activeChapter && (
+          <div style={{ display: tab === "write" ? "block" : "none" }} aria-hidden={tab !== "write"}>
+            <ChapterNavigator
+              chapters={chapters}
+              activeId={activeChapter.id}
+              lockOtherChapters={chapterGenerating}
+              onSelect={(ch) => setActiveChapter(ch)}
+            />
             <ChapterEditor
               key={activeChapter.id}
               chapter={activeChapter}
+              chapters={chapters}
               foreshadowings={foreshadowings}
               onGeneratingChange={setChapterGenerating}
               onUpdate={(ch) => {
                 setActiveChapter(ch);
                 setChapters((prev) => prev.map((c) => (c.id === ch.id ? ch : c)));
+              }}
+              onRelatedDataChanged={() => {
+                void api
+                  .get<Foreshadowing[]>(`/books/${id}/foreshadowing`)
+                  .then(setForeshadowings)
+                  .catch(() => {});
               }}
             />
           </div>
@@ -272,7 +453,7 @@ export default function BookWorkspacePage() {
             <NarrativeLogicPanel bookId={id} onStudied={() => void load()} />
             <div className="card">
             <p style={{ marginBottom: "1rem", color: "var(--muted)" }}>
-              从梗概 AI 展开分卷分章大纲（将先建立叙事逻辑观）。可指定章节总数。重新生成会先清空现有章节与正文。
+              从梗概 AI 展开分卷分章大纲（将先建立叙事逻辑观）。填写分阶段规划后请「解析生成计划」，再点击各阶段单独生成（如 1~30 章、31~80 章），避免一次性请求超时。无分阶段规划时可用「AI 生成大纲」一次性生成。若已写过正文，请先在「设置」同步人物表。
             </p>
             <div
               style={{
@@ -288,7 +469,7 @@ export default function BookWorkspacePage() {
                 <input
                   type="number"
                   min={5}
-                  max={200}
+                  max={300}
                   step={1}
                   value={outlineChapterCount}
                   onChange={(e) => setOutlineChapterCount(Number(e.target.value))}
@@ -296,7 +477,119 @@ export default function BookWorkspacePage() {
                   disabled={actionBusy}
                 />
               </label>
-              <span style={{ fontSize: "0.8rem", color: "var(--muted)" }}>建议 15–60，范围 5–200</span>
+              <span style={{ fontSize: "0.8rem", color: "var(--muted)" }}>长篇可设 300；填写分阶段规划时末章序号将自动对齐</span>
+            </div>
+            <div
+              style={{
+                marginBottom: "1rem",
+                padding: "0.75rem",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "rgba(0,0,0,0.12)",
+              }}
+            >
+              <div style={{ fontSize: "0.8rem", color: "var(--accent)", marginBottom: "0.5rem", fontWeight: 600 }}>
+                分阶段规划 / 大纲修改意见
+              </div>
+              <textarea
+                rows={6}
+                style={{ width: "100%", resize: "vertical", minHeight: 120, marginBottom: "0.65rem" }}
+                placeholder={`分阶段示例（与目标章节数 300 联用）：\n1~30章：侯府生存+隐忍反击\n30~80章：嫁妆线+内宅斗争+第一次翻盘\n80~150章：离府/和离+外部势力+萧衍线\n150~220章：朝局+权谋+旧敌清算\n220~300章：夺嫡高潮+终极复仇+情感线收束\n\n修订示例：加强第 10–15 章反派压迫感…`}
+                value={outlineFeedback}
+                onChange={(e) => setOutlineFeedback(e.target.value)}
+                disabled={actionBusy}
+              />
+              <OutlinePlanPanel
+                bookId={id}
+                plan={outlinePlan}
+                onPlanChange={setOutlinePlan}
+                chapterCount={outlineChapterCount}
+                userFeedback={outlineFeedback}
+                disabled={actionBusy}
+                activeBtn={activeBtn}
+                runBtn={runBtn}
+                onAfterAction={load}
+                hasArcLines={hasArcLines}
+              />
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "0.5rem",
+                  alignItems: "center",
+                  marginBottom: "0.65rem",
+                }}
+              >
+                <label
+                  style={{
+                    fontSize: "0.8rem",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.35rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={outlineReviseAutoAfterWritten}
+                    onChange={(e) => setOutlineReviseAutoAfterWritten(e.target.checked)}
+                    disabled={actionBusy}
+                  />
+                  从已写正文之后续改
+                </label>
+                {!outlineReviseAutoAfterWritten ? (
+                  <label style={{ fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "0.35rem" }}>
+                    从第
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, chapters.length)}
+                      value={outlineReviseFrom}
+                      onChange={(e) => setOutlineReviseFrom(Number(e.target.value))}
+                      style={{ width: 56 }}
+                      disabled={actionBusy}
+                    />
+                    章起
+                  </label>
+                ) : (
+                  <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
+                    建议从第 {suggestReviseFromOrder(chapters)} 章起（最后一章有正文之后）
+                  </span>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                <BusyButton
+                  className="btn btn-primary"
+                  busy={activeBtn === "outline-revise-tail"}
+                  busyLabel="修订中…"
+                  disabled={actionBusy || chapters.length === 0}
+                  onClick={() => reviseOutline(true)}
+                >
+                  保留前文，修正后续大纲
+                </BusyButton>
+                <BusyButton
+                  className="btn btn-ghost"
+                  busy={activeBtn === "outline-revise"}
+                  busyLabel="修订中…"
+                  disabled={actionBusy || chapters.length === 0}
+                  onClick={() => reviseOutline(false)}
+                >
+                  修正全书大纲
+                </BusyButton>
+              </div>
+              <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.35rem" }}>
+                创作至一半发现后续不合理时，用「保留前文」；前序章节大纲与正文不会被改写。「重新生成大纲」会清空全书。
+              </p>
+            </div>
+            <div className="card" style={{ marginBottom: "1rem", padding: "0.75rem" }}>
+              <h3 style={{ fontSize: "0.9rem", marginBottom: "0.5rem", color: "var(--accent)" }}>多 AI 大纲评审</h3>
+              <PeerReviewPanel
+                report={outlinePeerReview}
+                busy={activeBtn === "outline-peer-review"}
+                disabled={actionBusy || chapters.length === 0}
+                onRun={() => void runOutlinePeerReview()}
+                runLabel="评审全书大纲"
+              />
             </div>
             <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1.5rem" }}>
               <BusyButton
@@ -315,7 +608,7 @@ export default function BookWorkspacePage() {
                 disabled={actionBusy}
                 onClick={() => generateOutline(true)}
               >
-                重新生成大纲
+                按上方规划重新生成
               </BusyButton>
               <BusyButton
                 className="btn btn-ghost"
@@ -327,24 +620,21 @@ export default function BookWorkspacePage() {
                 重置大纲
               </BusyButton>
             </div>
-            <p style={{ fontSize: "0.85rem", color: "var(--muted)", marginBottom: "0.75rem" }}>
-              共 {chapters.length} 章
-            </p>
-            <ul style={{ listStyle: "none" }}>
-              {chapters.map((ch) => (
-                <li key={ch.id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border)" }}>
-                  <strong>{ch.title || `第${ch.order_index}章`}</strong>
-                  <span style={{ color: "var(--muted)", marginLeft: "0.5rem" }}>
-                    {(ch.outline_snapshot as { shuangdian_type?: string })?.shuangdian_type}
-                  </span>
-                  {ch.content ? (
-                    <span style={{ fontSize: "0.75rem", color: "var(--success)", marginLeft: "0.5rem" }}>
-                      已有正文
-                    </span>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
+            <ChapterOutlineList
+              chapters={chapters}
+              onOpenChapter={(ch) => {
+                setActiveChapter(ch);
+                setTabAndUrl("write");
+              }}
+            />
+            <BookExportPanel
+              generatedCount={generatedCount}
+              chapterCount={chapters.length}
+              activeBtn={activeBtn}
+              actionBusy={actionBusy}
+              onExport={exportBook}
+              onExportOutline={exportOutline}
+            />
             </div>
           </div>
         )}
@@ -403,15 +693,15 @@ export default function BookWorkspacePage() {
             <BusyButton className="btn btn-ghost" busy={activeBtn === "style"} busyLabel="处理中…" disabled={actionBusy} onClick={bootstrapStyle}>
               提取个人文风
             </BusyButton>
-            <BusyButton className="btn btn-ghost" busy={activeBtn === "export-txt"} busyLabel="提交中…" disabled={actionBusy} onClick={() => exportBook("txt")}>
-              导出 TXT
-            </BusyButton>
-            <BusyButton className="btn btn-ghost" busy={activeBtn === "export-md"} busyLabel="提交中…" disabled={actionBusy} onClick={() => exportBook("md")}>
-              导出 Markdown
-            </BusyButton>
-            <BusyButton className="btn btn-ghost" busy={activeBtn === "export-docx"} busyLabel="提交中…" disabled={actionBusy} onClick={() => exportBook("docx")}>
-              导出 Word
-            </BusyButton>
+            <BookExportPanel
+              generatedCount={generatedCount}
+              chapterCount={chapters.length}
+              activeBtn={activeBtn}
+              actionBusy={actionBusy}
+              onExport={exportBook}
+              onExportOutline={exportOutline}
+              showHeading={false}
+            />
             <Link href="/admin/training" className="btn btn-ghost">训练师后台</Link>
             <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "0.5rem 0" }} />
             <BusyButton

@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.auth import get_current_user
 from app.config import get_settings
 from app.models import User
 from app.services import ai_config_store as store
+from app.services.mimo_validate import friendly_mimo_api_error, validate_mimo_api_key
+from app.services.router_factory import get_model_router
 from webnovel_model_router import ModelRouter
-from webnovel_shared.constants import TaskType
-
+from webnovel_model_router.config import load_model_config
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 
@@ -45,13 +47,19 @@ class AiConfigSave(BaseModel):
     deepseek_api_key: str | None = Field(None, description="空字符串表示清除，null 表示不修改")
     openai_api_key: str | None = None
     qwen_api_key: str | None = None
+    xiaomi_api_key: str | None = None
     deepseek_base_url: str | None = None
     qwen_base_url: str | None = None
+    xiaomi_base_url: str | None = None
 
 
 class AiTestRequest(BaseModel):
     provider: str = "deepseek"
-    prompt: str = "回复：连接成功"
+    prompt: str = "用一句话回复：AI已连接"
+    api_key: str | None = Field(
+        None,
+        description="可选；传入则临时使用该 Key 测试（无需先保存），不传则使用已保存/环境变量中的 Key",
+    )
 
 
 class AiTestOut(BaseModel):
@@ -60,6 +68,21 @@ class AiTestOut(BaseModel):
     model: str
     reply: str
     error: str = ""
+
+
+class AiRolesOut(BaseModel):
+    creator_provider: str
+    reviewer_providers: list[str]
+    peer_review_enabled: bool
+    reviewers: list[dict[str, str]]
+    providers: list[dict[str, Any]]
+    ready_for_review: bool
+
+
+class AiRolesSave(BaseModel):
+    creator_provider: str | None = None
+    reviewer_providers: list[str] | None = None
+    peer_review_enabled: bool | None = None
 
 
 def _key_set(name: str) -> bool:
@@ -82,7 +105,14 @@ def _features_list() -> list[dict[str, str]]:
         {"id": "polish", "name": "分级润色", "endpoint": "POST /chapters/{id}/polish"},
         {"id": "style", "name": "文风提取", "endpoint": "POST /books/{id}/style/bootstrap"},
         {"id": "quality", "name": "质量评估", "endpoint": "GET /chapters/{id}/quality-report"},
+        {"id": "peer_chapter", "name": "章节多AI评审", "endpoint": "POST /chapters/{id}/peer-review"},
+        {"id": "peer_outline", "name": "大纲多AI评审", "endpoint": "POST /books/{id}/outline/peer-review"},
     ]
+
+
+def _yaml_config() -> dict:
+    settings = get_settings()
+    return load_model_config(settings.resolved_model_config_path())
 
 
 @router.get("/config", response_model=AiConfigOut)
@@ -96,10 +126,26 @@ async def get_ai_config(user: User = Depends(get_current_user)):
     )
 
 
+@router.get("/roles", response_model=AiRolesOut)
+async def get_ai_roles(user: User = Depends(get_current_user)):
+    data = store.get_roles_public(_yaml_config())
+    return AiRolesOut(**data)
+
+
+@router.put("/roles", response_model=AiRolesOut)
+async def save_ai_roles(body: AiRolesSave, user: User = Depends(get_current_user)):
+    updates = body.model_dump(exclude_unset=True)
+    data = store.update_roles_config(updates, _yaml_config())
+    return AiRolesOut(**data)
+
+
 @router.put("/config", response_model=AiConfigOut)
 async def save_ai_config(body: AiConfigSave, user: User = Depends(get_current_user)):
     updates = body.model_dump(exclude_unset=True)
-    data = store.update_config(updates)
+    try:
+        data = store.update_config(updates)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     return AiConfigOut(
         ready=data["ready"],
         providers=[ProviderStatus(**p) for p in data["providers"]],
@@ -134,15 +180,48 @@ async def ai_status(user: User = Depends(get_current_user)):
 
 @router.post("/test", response_model=AiTestOut)
 async def ai_test(body: AiTestRequest, user: User = Depends(get_current_user)):
-    settings = get_settings()
-    router_inst = ModelRouter(settings.resolved_model_config_path())
-    try:
-        resp = await router_inst.complete(
-            TaskType.CONFLICT_IDEAS,
-            [{"role": "user", "content": body.prompt}],
-            temperature=0.3,
-            max_tokens=64,
+    pid = (body.provider or "deepseek").strip().lower()
+    if pid not in store.PROVIDER_META:
+        return AiTestOut(
+            ok=False,
+            provider=pid,
+            model="",
+            reply="",
+            error=f"未知模型提供商：{pid}",
         )
+
+    draft_key = (body.api_key or "").strip() or None
+    if not draft_key and not store.key_configured(pid):
+        name = store.PROVIDER_META[pid]["name"]
+        return AiTestOut(
+            ok=False,
+            provider=pid,
+            model="",
+            reply="",
+            error=f"{name} 未配置 API Key，请先填写并保存，或在测试中传入 api_key",
+        )
+
+    if pid == "xiaomi":
+        key_to_check = draft_key or os.getenv("XIAOMI_API_KEY") or os.getenv("MIMO_API_KEY") or ""
+        try:
+            validate_mimo_api_key(key_to_check)
+        except ValueError as e:
+            return AiTestOut(ok=False, provider=pid, model="", reply="", error=str(e))
+
+    try:
+        spec = store.provider_llm_spec(pid)
+    except ValueError as e:
+        return AiTestOut(ok=False, provider=pid, model="", reply="", error=str(e))
+
+    router_inst = get_model_router()
+    try:
+        with store.temporary_provider_key(pid, draft_key):
+            resp = await router_inst.complete_with_spec(
+                spec,
+                [{"role": "user", "content": body.prompt}],
+                temperature=0.3,
+                max_tokens=128,
+            )
         return AiTestOut(
             ok=True,
             provider=resp.provider,
@@ -150,4 +229,11 @@ async def ai_test(body: AiTestRequest, user: User = Depends(get_current_user)):
             reply=(resp.content or "")[:200],
         )
     except Exception as e:
-        return AiTestOut(ok=False, provider=body.provider, model="", reply="", error=str(e))
+        err = friendly_mimo_api_error(str(e)) if pid == "xiaomi" else str(e)
+        return AiTestOut(
+            ok=False,
+            provider=pid,
+            model=spec.get("model", ""),
+            reply="",
+            error=err,
+        )

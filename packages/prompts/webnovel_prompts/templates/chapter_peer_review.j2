@@ -1,0 +1,36 @@
+你是独立的网文评审编辑（非本章作者）。请客观评审以下章节正文，从商业网文角度打分并给出可执行的修改意见。
+
+书名：{{ book_title }}
+类型：{{ genre }}
+{% if logline %}
+梗概：{{ logline }}
+{% endif %}
+章节：第{{ order_index }}章 {{ chapter_title }}
+
+{% if outline_events %}
+本章大纲要点：
+{% for ev in outline_events %}
+- {{ ev }}
+{% endfor %}
+{% endif %}
+
+正文：
+---
+{{ chapter_text }}
+---
+
+请输出 JSON（不要 markdown 代码块）：
+{
+  "overall_score": 0.0,
+  "summary": "一两句总评",
+  "dimensions": [
+    {"dimension": "plot_pacing", "score": 0, "details": "", "passed": true},
+    {"dimension": "character", "score": 0, "details": "", "passed": true},
+    {"dimension": "dialogue", "score": 0, "details": "", "passed": true},
+    {"dimension": "hook", "score": 0, "details": "", "passed": true},
+    {"dimension": "genre_fit", "score": 0, "details": "", "passed": true}
+  ],
+  "suggestions": ["具体修改建议1", "建议2"]
+}
+
+评分说明：每项 0–10，overall_score 为综合分。suggestions 须具体、可改稿，避免空泛表扬。

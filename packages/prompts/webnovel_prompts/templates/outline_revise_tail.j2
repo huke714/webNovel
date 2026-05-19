@@ -1,0 +1,48 @@
+你是网文策划编辑。作者创作至中途发现**后续章节大纲**不合理，需保留前 {{ locked_count }} 章（第 1–{{ locked_through }} 章）大纲与正文不动，仅修订第 {{ from_order }} 章至第 {{ through_order }} 章的大纲。
+
+## 作者意见（最高优先级）
+{{ user_feedback }}
+
+## 硬性规则
+- **前序锁定**：第 1–{{ locked_through }} 章不得改写、不得与之冲突；后续大纲须自然承接前序剧情与人物状态。
+- **仅输出后续 {{ tail_count }} 章**：JSON 中 chapters 数组长度必须恰好为 {{ tail_count }}，顺序对应第 {{ from_order }}–{{ through_order }} 章。
+- 人物姓名只能使用名册姓名；core_events 须具体可写。
+- 若前序标有「已有正文」，后续不得推翻已发生事实，只可在此基础上推进。
+- **JSON 紧凑**：字符串内勿用英文双引号与换行；每章 core_events 2–3 条、每条 ≤50 字；必须输出完整闭合的合法 JSON。
+
+书名：{{ title }}
+类型：{{ genre }}
+梗概：{{ logline }}
+世界观：{{ world_setting }}
+
+## 人物名册
+{% if protagonist_name %}
+**主角：{{ protagonist_name }}**
+{% endif %}
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}{% if r.relations_text %}；{{ r.relations_text }}{% endif %}
+{% endfor %}
+
+{% if written_digest %}
+## 已写章节摘要
+{{ written_digest }}
+{% endif %}
+
+## 叙事逻辑观
+{{ narrative_logic_text }}
+
+## 前序大纲（锁定，勿改）
+{{ locked_outline_digest }}
+
+## 待修订的后续大纲（第 {{ from_order }} 章起）
+{{ tail_outline_digest }}
+
+{% if refresh_foreshadowings %}
+## 伏笔
+输出 `foreshadowings`：3–8 条，仅规划第 {{ from_order }} 章及之后可埋设的伏笔；`plant_chapter_index` ≥ {{ from_order }}。
+{% else %}
+不要输出 foreshadowings。
+{% endif %}
+
+输出格式（仅 JSON）：
+{"chapters":[{"title":"章名","core_events":[],"shuangdian_type":"","emotion_curve":[],"target_words":3000}]}{% if refresh_foreshadowings %},"foreshadowings":[{"description":"","importance":"medium","plant_chapter_index":{{ from_order }}}]{% endif %}}

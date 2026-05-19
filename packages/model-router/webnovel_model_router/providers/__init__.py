@@ -5,6 +5,7 @@ PROVIDER_REGISTRY: dict[str, type[BaseProvider]] = {
     "openai": OpenAICompatProvider,
     "deepseek": OpenAICompatProvider,
     "qwen": OpenAICompatProvider,
+    "xiaomi": OpenAICompatProvider,
     "vllm": OpenAICompatProvider,
 }
 

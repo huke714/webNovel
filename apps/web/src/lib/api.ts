@@ -21,7 +21,7 @@ function errorFromResponse(status: number, statusText: string, bodyText: string)
   return new Error(statusText || `请求失败 (${status})`);
 }
 
-const LONG_RUNNING_MS = 300_000;
+const LONG_RUNNING_MS = 900_000;
 
 function isLongRunningPath(path: string): boolean {
   return (
@@ -29,7 +29,10 @@ function isLongRunningPath(path: string): boolean {
     path.includes("/consistency-check") ||
     path.includes("/generate") ||
     path.includes("/outline/") ||
-    path.includes("/narrative-logic/")
+    path.includes("/outline/plan") ||
+    path.includes("/outline/sync-from-content") ||
+    path.includes("/narrative-logic/") ||
+    path.includes("/peer-review")
   );
 }
 
@@ -54,8 +57,47 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return res.json();
 }
 
+function parseContentDispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim());
+    } catch {
+      /* ignore */
+    }
+  }
+  const plain = /filename="([^"]+)"/i.exec(header);
+  return plain?.[1]?.trim() || null;
+}
+
+/** GET 下载文件（如章节导出） */
+export async function apiDownload(
+  path: string,
+  fallbackFilename = "export.txt"
+): Promise<void> {
+  const res = await fetch(`${API_BASE}${path}`, { method: "GET" });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw errorFromResponse(res.status, res.statusText, errText);
+  }
+  const blob = await res.blob();
+  const filename =
+    parseContentDispositionFilename(res.headers.get("Content-Disposition")) || fallbackFilename;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export const api = {
   get: <T>(path: string) => request<T>(path),
+  download: apiDownload,
   post: <T>(path: string, body?: unknown, init?: RequestInit) =>
     request<T>(path, {
       method: "POST",
@@ -83,15 +125,15 @@ export type StreamChapterCallbacks = {
   onAbort?: () => void;
 };
 
-/** 流式生成章节；返回 abort 函数可随时中止 */
-export function streamChapterGenerate(
+function streamChapterPost(
   chapterId: string,
+  action: "generate" | "regenerate",
   body: Record<string, unknown>,
   callbacks: StreamChapterCallbacks
 ): () => void {
   const { onToken, onDone, onError, onAbort } = callbacks;
   const controller = new AbortController();
-  const url = `${API_BASE}/chapters/${chapterId}/generate`;
+  const url = `${API_BASE}/chapters/${chapterId}/${action}`;
 
   void (async () => {
     try {
@@ -137,10 +179,28 @@ export function streamChapterGenerate(
         onAbort?.();
         return;
       }
-      const msg = e instanceof Error ? e.message : "流式生成失败";
+      const msg = e instanceof Error ? e.message : "流式请求失败";
       onError(msg);
     }
   })();
 
   return () => controller.abort();
+}
+
+/** 流式生成章节；返回 abort 函数可随时中止 */
+export function streamChapterGenerate(
+  chapterId: string,
+  body: Record<string, unknown>,
+  callbacks: StreamChapterCallbacks
+): () => void {
+  return streamChapterPost(chapterId, "generate", body, callbacks);
+}
+
+/** 流式重新生成/修正章节 */
+export function streamChapterRegenerate(
+  chapterId: string,
+  body: Record<string, unknown>,
+  callbacks: StreamChapterCallbacks
+): () => void {
+  return streamChapterPost(chapterId, "regenerate", body, callbacks);
 }

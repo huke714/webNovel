@@ -1,0 +1,318 @@
+"""分阶段大纲计划：解析规划、按阶段单独生成，避免一次性 LLM 超时。"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models import Book, Chapter, Character, Foreshadowing, Volume
+from app.services.character_roster import (
+    ensure_story_cast,
+    format_character_roster,
+    get_protagonist_name,
+)
+from app.services.narrative_logic import ensure_narrative_logic, format_narrative_logic_text
+from app.services.outline_arc_plan import (
+    ChapterArc,
+    arcs_to_metadata,
+    expand_arcs_to_target,
+    infer_chapter_count_from_arcs,
+    parse_chapter_arcs,
+    strip_arc_lines,
+)
+from app.services.outline_generate import (
+    MAX_CHAPTER_COUNT,
+    MIN_CHAPTER_COUNT,
+    _generate_foreshadowings_for_plan,
+    _persist_outline_foreshadowings,
+    _sanitize_chapter_outline,
+    generate_arc_chapter_defs,
+)
+from app.services.outline_manage import clear_chapters_from_order, clear_outline
+from webnovel_model_router import ModelRouter
+
+PLAN_META_KEY = "outline_plan"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _step_dict(arc: ChapterArc, index: int, *, status: str = "pending") -> dict[str, Any]:
+    return {
+        "index": index,
+        "start": arc.start,
+        "end": arc.end,
+        "theme": arc.theme,
+        "chapter_count": arc.chapter_count,
+        "status": status,
+        "generated_at": None,
+    }
+
+
+def build_plan_steps(arcs: list[ChapterArc], target: int) -> list[dict[str, Any]]:
+    normalized = expand_arcs_to_target(arcs, target)
+    return [_step_dict(arc, i + 1) for i, arc in enumerate(normalized)]
+
+
+def get_stored_outline_plan(book: Book) -> dict[str, Any] | None:
+    meta = book.metadata_ or {}
+    plan = meta.get(PLAN_META_KEY)
+    return plan if isinstance(plan, dict) else None
+
+
+def save_outline_plan(book: Book, plan: dict[str, Any]) -> None:
+    meta = dict(book.metadata_ or {})
+    meta[PLAN_META_KEY] = plan
+    meta["target_chapter_count"] = plan.get("target_chapter_count")
+    arcs_meta = plan.get("arcs")
+    if isinstance(arcs_meta, list):
+        meta["chapter_arcs"] = arcs_meta
+    book.metadata_ = meta
+
+
+async def max_chapter_order(db: AsyncSession, book_id: uuid.UUID) -> int:
+    result = await db.execute(
+        select(func.max(Chapter.order_index)).where(Chapter.book_id == book_id)
+    )
+    return int(result.scalar() or 0)
+
+
+async def sync_plan_step_statuses(db: AsyncSession, book_id: uuid.UUID, plan: dict[str, Any]) -> dict[str, Any]:
+    """根据库中已有章节更新各阶段完成状态。"""
+    max_order = await max_chapter_order(db, book_id)
+    steps = plan.get("steps")
+    if not isinstance(steps, list):
+        return plan
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        end = int(step.get("end") or 0)
+        if max_order >= end and end > 0:
+            step["status"] = "done"
+        elif step.get("status") != "done":
+            step["status"] = "pending"
+    plan["max_generated_order"] = max_order
+    return plan
+
+
+async def create_outline_plan(
+    db: AsyncSession,
+    book: Book,
+    *,
+    chapter_count: int | None,
+    user_feedback: str,
+) -> dict[str, Any]:
+    raw = (user_feedback or "").strip()
+    parsed = parse_chapter_arcs(raw)
+    if not parsed:
+        raise ValueError(
+            "未识别到分阶段规划。请按行填写，例如：1~30章：侯府生存+隐忍反击"
+        )
+    inferred = infer_chapter_count_from_arcs(parsed)
+    target = chapter_count if chapter_count is not None else inferred
+    if target is None:
+        raise ValueError("请填写目标章节数，或与分阶段规划末章一致（如 300）")
+    if target < MIN_CHAPTER_COUNT or target > MAX_CHAPTER_COUNT:
+        raise ValueError(f"目标章节数须在 {MIN_CHAPTER_COUNT}–{MAX_CHAPTER_COUNT} 之间")
+    if inferred is not None and target < inferred:
+        raise ValueError(
+            f"目标章节数（{target}）小于分阶段规划末章（{inferred}），请设为 {inferred} 或以上"
+        )
+
+    plan_arcs = expand_arcs_to_target(parsed, target)
+    extra = strip_arc_lines(raw)
+    plan: dict[str, Any] = {
+        "target_chapter_count": target,
+        "extra_feedback": extra,
+        "arcs": arcs_to_metadata(plan_arcs),
+        "steps": build_plan_steps(parsed, target),
+        "created_at": _utc_now_iso(),
+        "updated_at": _utc_now_iso(),
+    }
+    plan = await sync_plan_step_statuses(db, book.id, plan)
+    save_outline_plan(book, plan)
+    await db.flush()
+    return plan
+
+
+async def _load_existing_defs(db: AsyncSession, book_id: uuid.UUID, before_order: int) -> list[dict]:
+    result = await db.execute(
+        select(Chapter)
+        .where(Chapter.book_id == book_id, Chapter.order_index < before_order)
+        .order_by(Chapter.order_index)
+    )
+    defs: list[dict] = []
+    for ch in result.scalars().all():
+        snap = ch.outline_snapshot or {}
+        defs.append(
+            {
+                "title": ch.title or f"第{ch.order_index}章",
+                "core_events": snap.get("core_events") or [],
+                "shuangdian_type": snap.get("shuangdian_type") or "",
+                "emotion_curve": snap.get("emotion_curve") or [],
+                "target_words": snap.get("target_words") or 3000,
+            }
+        )
+    return defs
+
+
+async def _persist_arc_volume(
+    db: AsyncSession,
+    book_id: uuid.UUID,
+    arc: ChapterArc,
+    chapter_defs: list[dict],
+    names: list[str],
+    protagonist: str,
+) -> int:
+    vol_count_r = await db.execute(
+        select(func.count()).select_from(Volume).where(Volume.book_id == book_id)
+    )
+    vol_idx = int(vol_count_r.scalar() or 0)
+    vol_title = (arc.theme[:80] if arc.theme else f"第{arc.start}–{arc.end}章") or f"第{vol_idx + 1}卷"
+    vol = Volume(book_id=book_id, title=vol_title, order_index=vol_idx)
+    db.add(vol)
+    await db.flush()
+
+    order = arc.start
+    for ch_data in chapter_defs:
+        clean = _sanitize_chapter_outline(ch_data, names, protagonist)
+        ch = Chapter(
+            book_id=book_id,
+            volume_id=vol.id,
+            order_index=order,
+            title=clean["title"] or f"第{order}章",
+            outline_snapshot={
+                "core_events": clean["core_events"],
+                "shuangdian_type": clean["shuangdian_type"],
+                "emotion_curve": clean["emotion_curve"],
+                "target_words": clean["target_words"],
+            },
+        )
+        db.add(ch)
+        order += 1
+    await db.flush()
+    return len(chapter_defs)
+
+
+async def generate_outline_plan_step(
+    db: AsyncSession,
+    book_id: uuid.UUID,
+    user_id: uuid.UUID,
+    step_index: int,
+    *,
+    clear_before_first: bool = True,
+    refresh_foreshadowings_on_complete: bool = True,
+) -> dict[str, Any]:
+    if step_index < 1:
+        raise ValueError("阶段序号须 ≥ 1")
+
+    book_r = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user_id))
+    book = book_r.scalar_one_or_none()
+    if not book:
+        raise ValueError("Book not found")
+
+    plan = get_stored_outline_plan(book)
+    if not plan:
+        raise ValueError("请先在「大纲」页解析并保存分阶段生成计划")
+
+    steps = plan.get("steps")
+    if not isinstance(steps, list) or step_index > len(steps):
+        raise ValueError(f"无效的阶段序号（当前共 {len(steps) if isinstance(steps, list) else 0} 个阶段）")
+
+    step = steps[step_index - 1]
+    arc = ChapterArc(
+        start=int(step["start"]),
+        end=int(step["end"]),
+        theme=str(step.get("theme") or ""),
+    )
+    if arc.start < 1 or arc.end < arc.start:
+        raise ValueError("阶段章节范围无效")
+
+    max_order = await max_chapter_order(db, book_id)
+    if arc.start > 1 and max_order < arc.start - 1:
+        prev = step_index - 1
+        raise ValueError(
+            f"请先完成阶段 {prev}（当前大纲仅到第 {max_order} 章，本阶段需从第 {arc.start} 章起）"
+        )
+
+    if arc.start == 1 and clear_before_first:
+        await clear_outline(db, book_id)
+    else:
+        await clear_chapters_from_order(db, book_id, arc.start)
+
+    await ensure_story_cast(db, book_id)
+    char_r = await db.execute(select(Character).where(Character.book_id == book_id))
+    chars = list(char_r.scalars().all())
+    roster = format_character_roster(chars, book)
+    protagonist = get_protagonist_name(book, chars)
+    names = [c.name for c in chars if c.name]
+
+    logic = await ensure_narrative_logic(db, book)
+    logic_text = format_narrative_logic_text(logic)
+
+    existing_defs = await _load_existing_defs(db, book_id, arc.start)
+    extra_feedback = str(plan.get("extra_feedback") or "")
+
+    settings = get_settings()
+    router = ModelRouter(settings.resolved_model_config_path())
+    arc_defs = await generate_arc_chapter_defs(
+        router,
+        book,
+        arc,
+        existing=existing_defs,
+        protagonist=protagonist,
+        logic_text=logic_text,
+        user_feedback=extra_feedback,
+    )
+
+    created = await _persist_arc_volume(db, book_id, arc, arc_defs, names, protagonist)
+
+    step["status"] = "done"
+    step["generated_at"] = _utc_now_iso()
+    plan["updated_at"] = _utc_now_iso()
+    plan = await sync_plan_step_statuses(db, book_id, plan)
+
+    fs_count = 0
+    all_done = all(
+        isinstance(s, dict) and s.get("status") == "done" for s in (plan.get("steps") or [])
+    )
+    if all_done and refresh_foreshadowings_on_complete:
+        target = int(plan.get("target_chapter_count") or arc.end)
+        plan_arcs = [
+            ChapterArc(int(a["start"]), int(a["end"]), str(a.get("theme") or ""))
+            for a in (plan.get("arcs") or [])
+            if isinstance(a, dict)
+        ]
+        await db.execute(delete(Foreshadowing).where(Foreshadowing.book_id == book_id))
+        defs = await _generate_foreshadowings_for_plan(
+            router,
+            book,
+            chapter_count=target,
+            arcs=plan_arcs,
+            logic_text=logic_text,
+        )
+        fs_count = await _persist_outline_foreshadowings(db, book_id, defs)
+        plan["foreshadowings_count"] = fs_count
+
+    save_outline_plan(book, plan)
+    await db.flush()
+
+    total = await max_chapter_order(db, book_id)
+    return {
+        "message": f"阶段 {step_index} 已生成第 {arc.start}–{arc.end} 章（共 {created} 章）",
+        "step_index": step_index,
+        "start": arc.start,
+        "end": arc.end,
+        "generated_count": created,
+        "book_chapter_count": total,
+        "target_chapter_count": plan.get("target_chapter_count"),
+        "plan": plan,
+        "all_steps_done": all_done,
+        "foreshadowings_count": fs_count,
+    }

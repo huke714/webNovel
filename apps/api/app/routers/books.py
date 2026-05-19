@@ -2,7 +2,8 @@ import uuid
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,15 +13,29 @@ from app.models import Book, Chapter, User, Volume, WorldSetting
 from app.services.training import TrainingService
 from webnovel_prompts import render_template
 from webnovel_shared.constants import TaskType
+from webnovel_shared.genres import BOOK_GENRES, normalize_genre
 from webnovel_shared.schemas import (
     BookCreate,
     BookOut,
     BookUpdate,
+    GenreCatalogOut,
+    GenreItem,
+    GenreSuggestOut,
+    GenreSuggestRequest,
+    TitleSuggestOut,
+    TitleSuggestRequest,
     NarrativeLogicOut,
     StyleBootstrapRequest,
     StyleProfileOut,
     WorldSettingOut,
 )
+from app.services.book_export import (
+    build_book_export,
+    build_outline_export,
+    content_disposition_attachment,
+)
+from app.services.genre_suggest import suggest_genre
+from app.services.title_suggest import suggest_titles
 from app.services.outline_manage import purge_book_for_delete
 from app.services.narrative_logic import (
     ensure_narrative_logic,
@@ -48,7 +63,7 @@ async def create_book(
     book = Book(
         user_id=user.id,
         title=body.title,
-        genre=body.genre,
+        genre=normalize_genre(body.genre),
         target_words=body.target_words,
         logline=body.logline,
     )
@@ -79,6 +94,108 @@ async def list_books(user: User = Depends(get_current_user), db: AsyncSession = 
     return [_book_out(b) for b in result.scalars().all()]
 
 
+@router.get("/genres", response_model=GenreCatalogOut)
+async def list_genres(_user: User = Depends(get_current_user)):
+    return GenreCatalogOut(genres=[GenreItem(label=g["label"], description=g["description"]) for g in BOOK_GENRES])
+
+
+@router.post("/suggest-genre", response_model=GenreSuggestOut)
+async def suggest_genre_endpoint(
+    body: GenreSuggestRequest,
+    _user: User = Depends(get_current_user),
+):
+    settings = get_settings()
+    router = ModelRouter(settings.resolved_model_config_path())
+    try:
+        result = await suggest_genre(router, logline=body.logline, title=body.title)
+    except Exception as e:
+        raise HTTPException(502, detail=f"类型推荐失败：{e}") from e
+    return GenreSuggestOut(**result)
+
+
+@router.post("/suggest-title", response_model=TitleSuggestOut)
+async def suggest_title_endpoint(
+    body: TitleSuggestRequest,
+    _user: User = Depends(get_current_user),
+):
+    settings = get_settings()
+    router = ModelRouter(settings.resolved_model_config_path())
+    try:
+        result = await suggest_titles(
+            router,
+            logline=body.logline,
+            genre=body.genre,
+            current_title=body.title,
+        )
+    except Exception as e:
+        raise HTTPException(502, detail=f"书名推荐失败：{e}") from e
+    return TitleSuggestOut(**result)
+
+
+@router.get("/{book_id}/export")
+async def export_book_chapters(
+    book_id: uuid.UUID,
+    format: str = Query("txt", pattern="^(txt|md|docx)$"),
+    only_generated: bool = Query(True, description="仅导出有正文内容的章节"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    result = await db.execute(
+        select(Chapter).where(Chapter.book_id == book.id).order_by(Chapter.order_index)
+    )
+    chapters = list(result.scalars().all())
+    if only_generated:
+        from app.services.book_export import chapter_plain
+
+        chapters = [c for c in chapters if chapter_plain(c)]
+    if not chapters:
+        raise HTTPException(400, detail="没有可导出的章节正文，请先生成或撰写章节")
+    try:
+        data, filename, media_type = build_book_export(book, chapters, format)
+    except ValueError as e:
+        raise HTTPException(400, detail=str(e)) from e
+    except Exception as e:
+        logger.exception("export book_id=%s format=%s", book_id, format)
+        raise HTTPException(500, detail=f"导出失败：{e}") from e
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": content_disposition_attachment(filename)},
+    )
+
+
+@router.get("/{book_id}/export-outline")
+async def export_book_outline(
+    book_id: uuid.UUID,
+    format: str = Query("txt", pattern="^(txt|md|docx)$"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """导出全书目录大纲（分卷分章、爽点、核心事件等，不含正文）。"""
+    book = await _get_book(db, book_id, user.id)
+    vol_r = await db.execute(
+        select(Volume).where(Volume.book_id == book.id).order_by(Volume.order_index)
+    )
+    volumes = list(vol_r.scalars().all())
+    ch_r = await db.execute(
+        select(Chapter).where(Chapter.book_id == book.id).order_by(Chapter.order_index)
+    )
+    chapters = list(ch_r.scalars().all())
+    try:
+        data, filename, media_type = build_outline_export(book, volumes, chapters, format)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        logger.exception("export outline book_id=%s format=%s", book_id, format)
+        raise HTTPException(status_code=500, detail=f"目录大纲导出失败：{e}") from e
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": content_disposition_attachment(filename)},
+    )
+
+
 @router.get("/{book_id}", response_model=BookOut)
 async def get_book(book_id: uuid.UUID, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     book = await _get_book(db, book_id, user.id)
@@ -94,6 +211,8 @@ async def update_book(
 ):
     book = await _get_book(db, book_id, user.id)
     for field, value in body.model_dump(exclude_unset=True).items():
+        if field == "genre" and value is not None:
+            value = normalize_genre(str(value))
         setattr(book, field, value)
     await db.flush()
     return _book_out(book)

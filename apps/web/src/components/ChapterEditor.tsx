@@ -4,10 +4,13 @@ import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Chapter, Foreshadowing, QualityReport } from "@webnovel/shared";
-import { api, streamChapterGenerate } from "@/lib/api";
+import type { Chapter, Foreshadowing, PeerReviewReport, QualityReport } from "@webnovel/shared";
+import { PeerReviewPanel } from "@/components/PeerReviewPanel";
+import { api, streamChapterGenerate, streamChapterRegenerate } from "@/lib/api";
 import { extractPartialChapterContent, plainTextToEditorHtml } from "@/lib/streamContent";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
+import { ChapterPriorRecap } from "@/components/ChapterPriorRecap";
+import { ChapterExportButtons, type ExportFormat } from "@/components/ChapterExportButtons";
 import DiffMatchPatch from "diff-match-patch";
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -44,11 +47,19 @@ type GenerateResult = {
   consistency_auto_fixed?: boolean;
 };
 
+type ChapterClearResult = {
+  chapter: Chapter;
+  stats: Record<string, number>;
+};
+
 type Props = {
   chapter: Chapter;
+  chapters: Chapter[];
   foreshadowings: Foreshadowing[];
   onUpdate: (ch: Chapter) => void;
   onGeneratingChange?: (generating: boolean) => void;
+  /** 清空正文后刷新伏笔、人物状态等侧栏数据 */
+  onRelatedDataChanged?: () => void;
 };
 
 function issuesFromChapter(ch: Chapter): ConsistencyIssue[] {
@@ -56,10 +67,18 @@ function issuesFromChapter(ch: Chapter): ConsistencyIssue[] {
   return Array.isArray(raw) ? (raw as ConsistencyIssue[]) : [];
 }
 
-export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingChange }: Props) {
+export function ChapterEditor({
+  chapter,
+  chapters,
+  foreshadowings,
+  onUpdate,
+  onGeneratingChange,
+  onRelatedDataChanged,
+}: Props) {
   const [guidance, setGuidance] = useState("");
+  const [regenerateFeedback, setRegenerateFeedback] = useState("");
   const [generating, setGenerating] = useState(false);
-  const [consistencyBusy, setConsistencyBusy] = useState(false);
+  const [generatingAction, setGeneratingAction] = useState<"create" | "regenerate">("create");
   const [streamCharCount, setStreamCharCount] = useState(0);
   const streamRawRef = useRef("");
   const abortStreamRef = useRef<(() => void) | null>(null);
@@ -72,8 +91,14 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
   const [consistencyIssues, setConsistencyIssues] = useState<ConsistencyIssue[]>(() =>
     issuesFromChapter(chapter)
   );
-  const [polishBusy, setPolishBusy] = useState(false);
+  const [polishBusyLevel, setPolishBusyLevel] = useState<string | null>(null);
+  const [consistencyAction, setConsistencyAction] = useState<"save" | "check" | "fix" | null>(null);
   const [qualityBusy, setQualityBusy] = useState(false);
+  const [outlineSyncBusy, setOutlineSyncBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState<ExportFormat | null>(null);
+  const [clearBusy, setClearBusy] = useState(false);
+  const [peerReview, setPeerReview] = useState<PeerReviewReport | null>(null);
+  const [peerReviewBusy, setPeerReviewBusy] = useState(false);
   const feedback = useActionFeedback();
   const chapterRef = useRef(chapter);
   const onUpdateRef = useRef(onUpdate);
@@ -144,7 +169,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
       feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
       return;
     }
-    setConsistencyBusy(true);
+    setConsistencyAction("check");
     await feedback.run(
       "正在对照前文与人物设定校验连贯性…",
       async () => {
@@ -155,13 +180,13 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
         return consistencyResultMessage(report.issues);
       }
     );
-    setConsistencyBusy(false);
+    setConsistencyAction(null);
   };
 
   const runConsistencyFix = async () => {
     const text = editor?.getText() || "";
     if (!text.trim()) return;
-    setConsistencyBusy(true);
+    setConsistencyAction("fix");
     await feedback.run(
       "正在根据问题说明自动修订正文…",
       async () => {
@@ -181,12 +206,12 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
         throw new Error("未能自动修订，请根据右侧问题说明手动修改。");
       }
     );
-    setConsistencyBusy(false);
+    setConsistencyAction(null);
   };
 
   const save = useCallback(async () => {
     const content = editor?.getText() || "";
-    setConsistencyBusy(true);
+    setConsistencyAction("save");
     await feedback.run(
       "正在保存并校验连贯性…",
       async () => {
@@ -203,7 +228,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
           : consistencyResultMessage(issues);
       }
     );
-    setConsistencyBusy(false);
+    setConsistencyAction(null);
   }, [chapter, editor, applyChapter, feedback]);
 
   const flushStreamToEditor = useCallback(() => {
@@ -222,11 +247,14 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
     requestAnimationFrame(() => flushStreamToEditor());
   }, [flushStreamToEditor]);
 
-  const endStreaming = useCallback(() => {
+  const abortStreamTransport = useCallback(() => {
     abortStreamRef.current?.();
     abortStreamRef.current = null;
     syncAbortRef.current?.abort();
     syncAbortRef.current = null;
+  }, []);
+
+  const releaseGenerationUi = useCallback(() => {
     isStreamingRef.current = false;
     editor?.setEditable(true);
     setGenerating(false);
@@ -234,12 +262,28 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
     streamRawRef.current = "";
   }, [editor]);
 
+  /** @param cancelRequest 为 false 时仅收尾 UI，不中断已完成的流式请求 */
+  const endStreaming = useCallback(
+    (cancelRequest = true) => {
+      if (cancelRequest) {
+        abortStreamTransport();
+      } else {
+        abortStreamRef.current = null;
+        syncAbortRef.current = null;
+      }
+      releaseGenerationUi();
+    },
+    [abortStreamTransport, releaseGenerationUi]
+  );
+
   useEffect(() => {
     return () => {
+      if (!isStreamingRef.current) return;
       userAbortedRef.current = true;
-      endStreaming();
+      abortStreamTransport();
+      releaseGenerationUi();
     };
-  }, [chapter.id, endStreaming]);
+  }, [abortStreamTransport, releaseGenerationUi]);
 
   const finishGenerate = async (result: GenerateResult, targetChapterId: string) => {
     if (targetChapterId !== chapterRef.current.id) return;
@@ -267,7 +311,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
     userAbortedRef.current = true;
     const partial = extractPartialChapterContent(streamRawRef.current);
     const ch = chapterRef.current;
-    endStreaming();
+    endStreaming(true);
     if (partial.trim()) {
       onUpdateRef.current({ ...ch, content: partial });
       feedback.setStatus({
@@ -279,43 +323,79 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
     }
   }, [endStreaming, feedback]);
 
-  const generate = () => {
-    const targetId = chapterRef.current.id;
-    generationChapterIdRef.current = targetId;
+  const beginStreamingGeneration = (action: "create" | "regenerate", loadingMessage: string) => {
+    generationChapterIdRef.current = chapterRef.current.id;
     userAbortedRef.current = false;
     streamRawRef.current = "";
     setStreamCharCount(0);
+    setGeneratingAction(action);
     setGenerating(true);
     isStreamingRef.current = true;
     editor?.setEditable(false);
     editor?.commands.setContent("<p></p>", false);
-    feedback.setStatus({ phase: "loading", message: "AI 正在写入正文，可随时中止…" });
+    feedback.setStatus({ phase: "loading", message: loadingMessage });
+  };
 
+  const streamHandlers = (targetId: string, onFallback: (priorError?: string) => void) => ({
+    onToken: (token: string) => {
+      streamRawRef.current += token;
+      scheduleStreamFlush();
+    },
+    onDone: async (data: unknown) => {
+      if (userAbortedRef.current) return;
+      try {
+        await finishGenerate(data as GenerateResult, targetId);
+      } finally {
+        endStreaming(false);
+      }
+    },
+    onError: (msg: string) => {
+      if (userAbortedRef.current) return;
+      endStreaming(false);
+      void onFallback(msg);
+    },
+    onAbort: () => {
+      if (!userAbortedRef.current) releaseGenerationUi();
+    },
+  });
+
+  const generate = () => {
+    const targetId = chapterRef.current.id;
+    beginStreamingGeneration("create", "AI 正在写入正文，可随时中止…");
     abortStreamRef.current = streamChapterGenerate(
       targetId,
       { temp_guidance: guidance, word_count_min: 2500, word_count_max: 4000 },
+      streamHandlers(targetId, generateSync)
+    );
+  };
+
+  const regenerate = (mode: "revise" | "regenerate") => {
+    const text = editor?.getText() || chapterRef.current.content || "";
+    const feedbackText = regenerateFeedback.trim();
+    if (!text.trim()) {
+      feedback.setStatus({ phase: "error", message: "请先有章节正文，再使用重新生成或修正" });
+      return;
+    }
+    if (!feedbackText) {
+      feedback.setStatus({ phase: "error", message: "请填写修改意见或疑问（AI 将据此调整正文）" });
+      return;
+    }
+    const targetId = chapterRef.current.id;
+    const loading =
+      mode === "revise"
+        ? "AI 正在根据您的意见修正本章，可随时中止…"
+        : "AI 正在按大纲重写本章，可随时中止…";
+    beginStreamingGeneration("regenerate", loading);
+    abortStreamRef.current = streamChapterRegenerate(
+      targetId,
       {
-        onToken: (token) => {
-          streamRawRef.current += token;
-          scheduleStreamFlush();
-        },
-        onDone: async (data) => {
-          if (userAbortedRef.current) return;
-          try {
-            await finishGenerate(data as GenerateResult, targetId);
-          } finally {
-            endStreaming();
-          }
-        },
-        onError: (msg) => {
-          if (userAbortedRef.current) return;
-          endStreaming();
-          void generateSync(msg);
-        },
-        onAbort: () => {
-          if (!userAbortedRef.current) endStreaming();
-        },
-      }
+        user_feedback: feedbackText,
+        mode,
+        temp_guidance: guidance,
+        word_count_min: 2500,
+        word_count_max: 4000,
+      },
+      streamHandlers(targetId, (msg) => regenerateSync(mode, msg))
     );
   };
 
@@ -324,6 +404,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
     generationChapterIdRef.current = targetId;
     userAbortedRef.current = false;
     streamRawRef.current = "";
+    setGeneratingAction("create");
     setGenerating(true);
     isStreamingRef.current = true;
     editor?.setEditable(false);
@@ -365,7 +446,64 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
         message: priorError ? `${priorError}；${msg}` : msg,
       });
     } finally {
-      endStreaming();
+      endStreaming(false);
+    }
+  };
+
+  const regenerateSync = async (mode: "revise" | "regenerate", priorError?: string) => {
+    const targetId = chapterRef.current.id;
+    const feedbackText = regenerateFeedback.trim();
+    generationChapterIdRef.current = targetId;
+    userAbortedRef.current = false;
+    streamRawRef.current = "";
+    setGeneratingAction("regenerate");
+    setGenerating(true);
+    isStreamingRef.current = true;
+    editor?.setEditable(false);
+    editor?.commands.setContent("<p></p>", false);
+    feedback.setStatus({
+      phase: "loading",
+      message: mode === "revise" ? "AI 正在修正本章…" : "AI 正在重写本章…",
+    });
+
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
+    abortStreamRef.current = () => {
+      userAbortedRef.current = true;
+      controller.abort();
+    };
+
+    try {
+      const result = await api.post<GenerateResult>(
+        `/chapters/${targetId}/regenerate`,
+        {
+          user_feedback: feedbackText,
+          mode,
+          temp_guidance: guidance,
+          stream: false,
+          word_count_min: 2500,
+          word_count_max: 4000,
+        },
+        { signal: controller.signal }
+      );
+      if (userAbortedRef.current) return;
+      await finishGenerate(result, targetId);
+    } catch (e) {
+      if (userAbortedRef.current || (e instanceof Error && e.name === "AbortError")) {
+        const partial = editor?.getText() || "";
+        if (partial.trim()) {
+          onUpdateRef.current({ ...chapterRef.current, content: partial });
+        }
+        feedback.setStatus({ phase: "success", message: "已中止" });
+        return;
+      }
+      const msg = e instanceof Error ? e.message : "章节重新生成失败";
+      feedback.setStatus({
+        phase: "error",
+        message: priorError ? `${priorError}；${msg}` : msg,
+      });
+    } finally {
+      endStreaming(false);
     }
   };
 
@@ -375,7 +513,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
       feedback.setStatus({ phase: "error", message: "请先撰写正文再润色" });
       return;
     }
-    setPolishBusy(true);
+    setPolishBusyLevel(level);
     await feedback.run(
       `正在执行 ${level.toUpperCase()} 润色…`,
       async () => {
@@ -387,7 +525,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
       },
       "润色完成，请查看下方对比并选择是否接受"
     );
-    setPolishBusy(false);
+    setPolishBusyLevel(null);
   };
 
   const acceptPolish = () => {
@@ -396,6 +534,100 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
       onUpdateRef.current({ ...chapterRef.current, content: polishDiff.polished });
       setPolishDiff(null);
     }
+  };
+
+  const exportChapter = async (format: ExportFormat) => {
+    const ch = chapterRef.current;
+    const text = editor?.getText() || ch.content || "";
+    if (!text.trim()) {
+      feedback.setStatus({ phase: "error", message: "本章正文为空，无法导出" });
+      return;
+    }
+    setExportBusy(format);
+    await feedback.run(
+      `正在导出本章 ${format.toUpperCase()}…`,
+      async () => {
+        if (text !== ch.content) {
+          const updated = await api.patch<Chapter>(`/chapters/${ch.id}`, { content: text });
+          onUpdateRef.current(updated);
+        }
+        await api.download(
+          `/chapters/${ch.id}/export?format=${format}`,
+          `chapter.${format}`
+        );
+        return `已下载本章正文（${format.toUpperCase()}）`;
+      }
+    );
+    setExportBusy(null);
+  };
+
+  const clearChapterContent = async () => {
+    const text = editor?.getText() || chapter.content || "";
+    if (!text.trim() && !(chapter.summary || "").trim()) {
+      feedback.setStatus({ phase: "error", message: "本章已无正文可清空" });
+      return;
+    }
+    const ok = window.confirm(
+      "确定清空本章正文？\n\n将同时清理：章节摘要、向量记忆、生成记录、连贯性记录、本章人物状态，并解除/回退在本章埋设或回收的伏笔关联。\n\n章节标题与本章大纲将保留，便于重新写作。"
+    );
+    if (!ok) return;
+
+    setClearBusy(true);
+    await feedback.run(
+      "正在清空本章正文并同步关联数据…",
+      async () => {
+        const result = await api.post<ChapterClearResult>(`/chapters/${chapter.id}/clear-content`);
+        editor?.commands.setContent("");
+        onUpdateRef.current(result.chapter);
+        setConsistencyIssues([]);
+        setQuality(null);
+        setPolishDiff(null);
+        onRelatedDataChanged?.();
+        const n = Object.entries(result.stats)
+          .filter(([k, v]) => k !== "had_body" && typeof v === "number" && v > 0)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join("，");
+        return n ? `本章正文已清空（${n}）` : "本章正文已清空";
+      }
+    );
+    setClearBusy(false);
+  };
+
+  const syncOutlineFromContent = async () => {
+    const text = editor?.getText() || "";
+    if (!text.trim()) {
+      feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
+      return;
+    }
+    setOutlineSyncBusy(true);
+    await feedback.run(
+      "正在根据正文同步本章大纲（锁定人物表姓名）…",
+      async () => {
+        const updated = await api.post<Chapter>(`/chapters/${chapter.id}/outline/sync-from-content`);
+        onUpdateRef.current(updated);
+        return "本章大纲已根据正文更新，人物名已与人物表对齐";
+      }
+    );
+    setOutlineSyncBusy(false);
+  };
+
+  const runPeerReview = async () => {
+    const text = editor?.getText() || chapter.content || "";
+    if (!text.trim()) {
+      feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
+      return;
+    }
+    setPeerReviewBusy(true);
+    await feedback.run(
+      "正在调用各评审 AI 并行打分…",
+      async () => {
+        const body = text !== chapter.content ? { content: text } : {};
+        const report = await api.post<PeerReviewReport>(`/chapters/${chapter.id}/peer-review`, body);
+        setPeerReview(report);
+        return `评审完成，综合 ${report.consensus_score.toFixed(1)}（${report.reviews.filter((r) => r.ok).length}/${report.reviews.length} 家成功）`;
+      }
+    );
+    setPeerReviewBusy(false);
   };
 
   const loadQuality = async () => {
@@ -417,7 +649,21 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
     emotion_curve?: string[];
   };
 
-  const busy = generating || consistencyBusy || polishBusy || qualityBusy;
+  const streamActive = generating;
+  const polishBusy = polishBusyLevel !== null;
+  const consistencyBusy = consistencyAction !== null;
+  const busy =
+    streamActive ||
+    consistencyBusy ||
+    polishBusy ||
+    qualityBusy ||
+    outlineSyncBusy ||
+    exportBusy !== null ||
+    clearBusy ||
+    peerReviewBusy;
+  const hasChapterContent = Boolean((editor?.getText() || chapter.content || "").trim());
+  /** 生成中仍可使用、且不会触发中止的控件（如侧栏大纲同步） */
+  const sideBusy = consistencyBusy || polishBusy || qualityBusy;
 
   useEffect(() => {
     onGeneratingChange?.(generating);
@@ -427,8 +673,9 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
     <div>
       <ActionStatusBar status={feedback.status} onDismiss={feedback.clear} />
       <div style={{ display: "grid", gridTemplateColumns: "220px 1fr 280px", gap: "1rem", minHeight: "80vh" }}>
-      <aside className="card" style={{ fontSize: "0.85rem" }}>
-        <h3 style={{ marginBottom: "0.75rem", color: "var(--accent)" }}>本章大纲</h3>
+      <aside className="card chapter-sidebar" style={{ fontSize: "0.85rem" }}>
+        <ChapterPriorRecap chapters={chapters} current={chapter} />
+        <h3 className="chapter-outline-heading">本章大纲</h3>
         <p><strong>爽点</strong> {outline.shuangdian_type || "—"}</p>
         <p style={{ marginTop: "0.5rem" }}><strong>情绪</strong> {(outline.emotion_curve || []).join(" → ")}</p>
         <ul style={{ marginTop: "0.5rem", paddingLeft: "1rem" }}>
@@ -436,6 +683,20 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
             <li key={i}>{e}</li>
           ))}
         </ul>
+        <BusyButton
+          type="button"
+          className="btn btn-ghost"
+          style={{ marginTop: "0.75rem", fontSize: "0.75rem", width: "100%" }}
+          disabled={sideBusy || outlineSyncBusy}
+          busy={outlineSyncBusy}
+          busyLabel="同步中…"
+          onClick={syncOutlineFromContent}
+        >
+          根据正文同步大纲
+        </BusyButton>
+        <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.35rem" }}>
+          以人物表姓名为准，避免大纲人名错乱
+        </p>
         <h3 style={{ marginTop: "1rem", marginBottom: "0.5rem" }}>活跃伏笔</h3>
         <ul style={{ listStyle: "none" }}>
           {foreshadowings.filter((f) => f.status === "open").map((f) => (
@@ -456,7 +717,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
               value={guidance}
               onChange={(e) => setGuidance(e.target.value)}
             />
-            <BusyButton type="button" className="btn btn-primary" onClick={generate} disabled={busy} busy={generating} busyLabel="生成中…">
+            <BusyButton type="button" className="btn btn-primary" onClick={generate} disabled={streamActive || sideBusy} busy={generating && generatingAction === "create"} busyLabel="生成中…">
               ✦ AI 生成本章
             </BusyButton>
             {generating && (
@@ -467,26 +728,90 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
           </div>
           {generating && (
             <p style={{ fontSize: "0.75rem", color: "var(--accent)", marginTop: "0.5rem" }}>
-              正在输出正文… 已显示约 {streamCharCount} 字
+              {generatingAction === "regenerate" ? "正在根据意见输出…" : "正在输出正文…"} 已显示约{" "}
+              {streamCharCount} 字
             </p>
           )}
         </div>
+        <div
+          className="card"
+          style={{
+            marginBottom: "0.75rem",
+            padding: "0.75rem",
+            borderColor: "var(--border)",
+          }}
+        >
+          <div style={{ fontSize: "0.8rem", color: "var(--muted)", marginBottom: "0.5rem", fontWeight: 600 }}>
+            重新生成 / 修正
+          </div>
+          <textarea
+            rows={3}
+            style={{ width: "100%", marginBottom: "0.5rem", resize: "vertical", minHeight: 72 }}
+            placeholder="填写指导意见或疑问，例如：对话太生硬；加强打脸节奏；删除与上一章重复的开场…"
+            value={regenerateFeedback}
+            onChange={(e) => setRegenerateFeedback(e.target.value)}
+            disabled={streamActive}
+          />
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <BusyButton
+              type="button"
+              className="btn btn-primary"
+              disabled={streamActive || sideBusy || !hasChapterContent}
+              busy={generating && generatingAction === "regenerate"}
+              busyLabel="处理中…"
+              onClick={() => regenerate("revise")}
+            >
+              根据意见修正
+            </BusyButton>
+            <BusyButton
+              type="button"
+              className="btn btn-ghost"
+              disabled={streamActive || sideBusy || !hasChapterContent}
+              busy={generating && generatingAction === "regenerate"}
+              busyLabel="重写中…"
+              onClick={() => regenerate("regenerate")}
+            >
+              全文重写
+            </BusyButton>
+          </div>
+          <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.4rem" }}>
+            「修正」在现有正文上按意见改；「全文重写」按大纲另写一版。完成后会自动校验连贯性并同步大纲。
+          </p>
+        </div>
         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap" }}>
-          <BusyButton type="button" className="btn btn-ghost" onClick={save} disabled={busy} busy={consistencyBusy} busyLabel="校验中…">
+          <BusyButton type="button" className="btn btn-ghost" onClick={save} disabled={busy} busy={consistencyAction === "save"} busyLabel="校验中…">
             保存并校验
           </BusyButton>
-          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l1")} disabled={busy} busy={polishBusy} busyLabel="润色中…">
+          <BusyButton
+            type="button"
+            className="btn btn-ghost"
+            style={{ color: "var(--danger)" }}
+            onClick={clearChapterContent}
+            disabled={busy || (!hasChapterContent && !(chapter.summary || "").trim())}
+            busy={clearBusy}
+            busyLabel="清空中…"
+          >
+            清空本章正文
+          </BusyButton>
+          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l1")} disabled={busy} busy={polishBusyLevel === "l1"} busyLabel="润色中…">
             L1润色
           </BusyButton>
-          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l2")} disabled={busy} busy={polishBusy} busyLabel="润色中…">
+          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l2")} disabled={busy} busy={polishBusyLevel === "l2"} busyLabel="增强中…">
             L2增强
           </BusyButton>
-          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l3")} disabled={busy} busy={polishBusy} busyLabel="润色中…">
+          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l3")} disabled={busy} busy={polishBusyLevel === "l3"} busyLabel="优化中…">
             L3爽点
           </BusyButton>
-          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l4")} disabled={busy} busy={polishBusy} busyLabel="润色中…">
+          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l4")} disabled={busy} busy={polishBusyLevel === "l4"} busyLabel="润色中…">
             L4文风
           </BusyButton>
+          <ChapterExportButtons
+            compact
+            hasContent={hasChapterContent}
+            disabled={streamActive}
+            exportBusy={exportBusy}
+            onExport={exportChapter}
+          />
         </div>
         <div className={`card prose-editor${generating ? " prose-editor--streaming" : ""}`}>
           <EditorContent editor={editor} />
@@ -519,7 +844,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
             style={{ width: "100%" }}
             onClick={runConsistencyCheck}
             disabled={busy}
-            busy={consistencyBusy}
+            busy={consistencyAction === "check"}
             busyLabel="校验中…"
           >
             校验连贯性
@@ -530,7 +855,7 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
             style={{ width: "100%" }}
             onClick={runConsistencyFix}
             disabled={busy || consistencyIssues.length === 0}
-            busy={consistencyBusy}
+            busy={consistencyAction === "fix"}
             busyLabel="修订中…"
           >
             一键修订
@@ -575,6 +900,14 @@ export function ChapterEditor({ chapter, foreshadowings, onUpdate, onGeneratingC
             ))}
           </ul>
         )}
+
+        <h3 style={{ marginTop: "1.25rem", marginBottom: "0.5rem", color: "var(--accent)" }}>多 AI 评审</h3>
+        <PeerReviewPanel
+          report={peerReview}
+          busy={peerReviewBusy}
+          disabled={busy || !hasChapterContent}
+          onRun={runPeerReview}
+        />
 
         <h3 style={{ marginTop: "1.25rem", marginBottom: "0.75rem" }}>质量报告</h3>
         <BusyButton

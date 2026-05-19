@@ -14,3 +14,31 @@ routes:
     fallback:
       provider: openai
       model: gpt-4o-mini
+  genre_suggest:
+    primary:
+      provider: deepseek
+      model: deepseek-chat
+    fallback:
+      provider: openai
+      model: gpt-4o-mini
+  title_suggest:
+    primary:
+      provider: deepseek
+      model: deepseek-chat
+    fallback:
+      provider: openai
+      model: gpt-4o-mini
+
+# 使用小米 MiMo 作主创作示例（需配置 XIAOMI_API_KEY）：
+#   chapter_generate:
+#     primary: { provider: xiaomi, model: mimo-v2-pro }
+#     fallback: { provider: deepseek, model: deepseek-chat }
+#
+# 主创作模型（routes 中 primary 默认 deepseek）；评审模型见 roles
+roles:
+  creator_provider: deepseek
+  reviewer_providers:
+    - openai
+    - qwen
+    - xiaomi
+  peer_review_enabled: true

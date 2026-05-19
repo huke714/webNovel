@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { formatAiTestResult, testAiProvider } from "@/lib/aiTest";
 import { AiKeyConfig } from "@/components/AiKeyConfig";
+import { AiRolesConfig } from "@/components/AiRolesConfig";
 import { ActionStatusBar, BusyButton, busyBtnClass, useActionFeedback } from "@/components/ActionStatus";
 
 type AiStatus = {
@@ -20,34 +22,53 @@ type Props = {
 
 export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
   const [status, setStatus] = useState<AiStatus | null>(null);
-  const [testing, setTesting] = useState(false);
+  const [testProviderId, setTestProviderId] = useState("deepseek");
+  const [draftKeys, setDraftKeys] = useState<Record<string, string>>({});
+  const [testingProvider, setTestingProvider] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [testOk, setTestOk] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [outlineChapterCount, setOutlineChapterCount] = useState(30);
   const action = useActionFeedback();
 
   const loadStatus = useCallback(() => {
-    api.get<AiStatus>("/ai/status").then(setStatus).catch(() => setStatus(null));
+    api
+      .get<AiStatus>("/ai/status")
+      .then((data) => {
+        setStatus(data);
+        setTestProviderId((prev) => {
+          const configured = data.providers.filter((p) => p.configured);
+          if (configured.some((p) => p.id === prev)) return prev;
+          return configured[0]?.id ?? data.providers[0]?.id ?? "deepseek";
+        });
+      })
+      .catch(() => setStatus(null));
   }, []);
 
   useEffect(() => {
     loadStatus();
   }, [loadStatus]);
 
-  const testConnection = async () => {
-    setTesting(true);
+  const runProviderTest = async (providerId: string, apiKey?: string) => {
+    const meta = status?.providers.find((p) => p.id === providerId);
+    const draft = apiKey?.trim();
+    if (!draft && !meta?.configured) {
+      setTestOk(false);
+      setTestResult(`${meta?.name ?? providerId} 未配置 Key，请先填写或保存`);
+      return;
+    }
+    setTestingProvider(providerId);
     setTestResult(null);
+    setTestOk(null);
     try {
-      const r = await api.post<{ ok: boolean; reply: string; error: string; provider: string; model: string }>(
-        "/ai/test",
-        { prompt: "用一句话回复：AI已连接" }
-      );
-      setTestResult(
-        r.ok ? `连接成功（${r.provider} / ${r.model}）：${r.reply}` : `失败：${r.error}`
-      );
+      const r = await testAiProvider(providerId, draft ? { apiKey: draft } : undefined);
+      setTestOk(r.ok);
+      setTestResult(formatAiTestResult(r, meta?.name));
     } catch (e) {
+      setTestOk(false);
       setTestResult(e instanceof Error ? e.message : "测试失败");
     } finally {
-      setTesting(false);
+      setTestingProvider(null);
     }
   };
 
@@ -58,7 +79,7 @@ export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
     successMessage?: string
   ) => {
     if (!status?.ready) {
-      action.setStatus({ phase: "error", message: "请先在上方填写并保存 API Key" });
+      action.setStatus({ phase: "error", message: "请先在左侧配置并保存 API Key" });
       return;
     }
     setBusy(key);
@@ -67,61 +88,112 @@ export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
     if (ok) onAfterAction?.();
   };
 
+  const providers = status?.providers ?? [];
+  const draftKeyForTest = (draftKeys[`${testProviderId}_api_key`] || "").trim();
+  const selectedProvider = providers.find((p) => p.id === testProviderId);
+  const canTestSelected =
+    Boolean(selectedProvider?.configured) || draftKeyForTest.length > 0;
+
   return (
     <div className="ai-hub">
       <ActionStatusBar status={action.status} onDismiss={action.clear} />
-      <AiKeyConfig onSaved={loadStatus} />
 
-      <section className="card" style={{ marginBottom: "1rem" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginBottom: "0.75rem" }}>
-          <span
-            style={{
-              width: 10,
-              height: 10,
-              borderRadius: "50%",
-              background: status?.ready ? "var(--success)" : "var(--danger)",
-            }}
-          />
-          <h2 style={{ fontSize: "1.1rem", margin: 0 }}>AI 模型连接</h2>
+      <header className="card ai-hub-hero">
+        <div className="ai-hub-hero-main">
+          <span className={`ai-status-dot${status?.ready ? " is-on" : ""}`} aria-hidden />
+          <div>
+            <h2 className="ai-hub-title">模型接入</h2>
+            <p className="ai-hub-subtitle">{status?.message || "正在检测接入状态…"}</p>
+          </div>
         </div>
-        <p style={{ color: "var(--muted)", fontSize: "0.9rem", marginBottom: "1rem" }}>
-          {status?.message || "正在检测…"}
-        </p>
-        <ul style={{ listStyle: "none", marginBottom: "1rem", fontSize: "0.85rem" }}>
-          {status?.providers.map((p) => (
-            <li key={p.id} style={{ padding: "0.35rem 0", display: "flex", gap: "0.5rem" }}>
-              <span style={{ color: p.configured ? "var(--success)" : "var(--muted)" }}>
-                {p.configured ? "●" : "○"}
-              </span>
-              <span>{p.name}</span>
-              <span style={{ color: "var(--muted)" }}>{p.default_model}</span>
-            </li>
-          ))}
-        </ul>
-        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          <button className="btn btn-primary" onClick={testConnection} disabled={testing || !status?.ready}>
-            {testing ? "测试中…" : "测试连接"}
-          </button>
-          <button className="btn btn-ghost" onClick={loadStatus}>
+        <div className="ai-hub-hero-test">
+          <label className="ai-test-label">
+            <span>测试模型</span>
+            <div className="ui-select-wrap ai-test-select-wrap">
+              <select
+                className="ui-select"
+                value={testProviderId}
+                onChange={(e) => setTestProviderId(e.target.value)}
+                disabled={!!testingProvider}
+              >
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.default_model}){p.configured ? "" : " — 未配置"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </label>
+          <BusyButton
+            type="button"
+            className="btn btn-primary"
+            onClick={() => runProviderTest(testProviderId, draftKeyForTest || undefined)}
+            disabled={!!testingProvider || !canTestSelected}
+            busy={testingProvider === testProviderId}
+            busyLabel="测试中…"
+          >
+            测试连接
+          </BusyButton>
+          <button type="button" className="btn btn-ghost" onClick={loadStatus} disabled={!!testingProvider}>
             刷新状态
           </button>
         </div>
-        {testResult && (
-          <p style={{ marginTop: "0.75rem", fontSize: "0.85rem", color: "var(--accent)" }}>{testResult}</p>
-        )}
-      </section>
+        <p className="ai-test-hint">
+          连接测试仅在此处进行；新填写的 Key 可先保存或直接测试（未保存时使用下方输入框内容）。
+        </p>
+        {testResult ? (
+          <p className={`ai-test-result${testOk === false ? " is-error" : testOk ? " is-ok" : ""}`}>
+            {testResult}
+          </p>
+        ) : null}
+      </header>
 
+      <div className="ai-hub-body">
+        <div className="ai-hub-setup">
+          <AiKeyConfig embedded onSaved={loadStatus} onDraftKeysChange={setDraftKeys} />
+          <AiRolesConfig embedded onSaved={loadStatus} />
+        </div>
 
-      {bookId && (
-        <section className="card">
-          <h3 style={{ fontSize: "0.95rem", marginBottom: "1rem" }}>本书 AI 创作</h3>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
-              gap: "0.75rem",
-            }}
-          >
+        <aside className="card ai-hub-sidebar" aria-label="模型接入状态">
+          <h3 className="ai-sidebar-title">接入状态</h3>
+          <div className="ai-status-grid">
+            {providers.map((p) => (
+              <div key={p.id} className={`ai-status-card${p.configured ? " is-on" : ""}`}>
+                <span className="ai-status-card-dot" aria-hidden />
+                <div className="ai-status-card-body">
+                  <span className="ai-status-card-name">{p.name}</span>
+                  <span className="ai-status-card-model">{p.default_model}</span>
+                </div>
+                <span className="ai-status-card-label">{p.configured ? "已接入" : "未配置"}</span>
+              </div>
+            ))}
+          </div>
+          {!status?.ready ? (
+            <p className="ai-panel-hint" style={{ marginTop: "0.75rem" }}>
+              请先在左侧填写至少一个模型的 API Key 并保存。
+            </p>
+          ) : null}
+        </aside>
+      </div>
+
+      {bookId ? (
+        <section className="card ai-book-actions">
+          <h3 className="ai-panel-title" style={{ marginBottom: "0.75rem" }}>
+            本书 AI 创作
+          </h3>
+          <label className="ai-outline-field">
+            目标章节数
+            <input
+              type="number"
+              min={5}
+              max={300}
+              value={outlineChapterCount}
+              onChange={(e) => setOutlineChapterCount(Number(e.target.value))}
+              disabled={!!busy}
+            />
+            <span>（5–300；分阶段规划请到大纲页）</span>
+          </label>
+          <div className="ai-actions-grid">
             <AiAction
               label="生成世界观"
               desc="梗概→设定"
@@ -143,19 +215,34 @@ export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
               desc="分卷分章"
               disabled={!!busy}
               loading={busy === "outline"}
-              onClick={() =>
-                run(
+              onClick={() => {
+                const count = outlineChapterCount;
+                if (!Number.isFinite(count) || count < 5 || count > 300) {
+                  action.setStatus({ phase: "error", message: "章节数须在 5–300 之间" });
+                  return;
+                }
+                void run(
                   "outline",
-                  "正在重新生成全书大纲…",
+                  `正在 AI 生成 ${count} 章大纲…`,
                   async () => {
-                    if (!confirm("将清空现有章节并重新 AI 生成大纲，确定继续？")) {
+                    if (
+                      !confirm(
+                        `将清空现有章节与正文，并 AI 生成 ${count} 章分卷大纲。确定继续？`
+                      )
+                    ) {
                       throw new Error("已取消");
                     }
-                    await api.post(`/books/${bookId}/outline/regenerate`);
-                  },
-                  "大纲已重新生成，请到「大纲」页查看"
-                )
-              }
+                    const res = await api.post<{ chapter_count: number; target_chapter_count?: number }>(
+                      `/books/${bookId}/outline/regenerate`,
+                      { replace: true, chapter_count: count }
+                    );
+                    if (res.target_chapter_count && res.chapter_count === res.target_chapter_count) {
+                      return `大纲已生成 ${res.chapter_count} 章（与设定一致），请到「大纲」页查看`;
+                    }
+                    return `大纲已生成 ${res.chapter_count} 章（目标 ${count} 章），请到「大纲」页查看`;
+                  }
+                );
+              }}
             />
             <AiAction
               label="提取文风"
@@ -177,7 +264,7 @@ export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
             />
             <AiAction
               label="写作·生成章节"
-              desc="编辑器内"
+              desc="编辑器内操作"
               disabled={!!busy}
               onClick={() => onNavigateWrite?.()}
             />
@@ -207,18 +294,16 @@ export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
             />
           </div>
         </section>
-      )}
+      ) : null}
 
-      <section className="card" style={{ marginTop: "1rem" }}>
-        <h3 style={{ fontSize: "0.95rem", marginBottom: "0.5rem" }}>支持的 AI 能力</h3>
-        <ul style={{ fontSize: "0.8rem", color: "var(--muted)", listStyle: "none" }}>
+      <details className="card ai-features-panel">
+        <summary>支持的 AI 能力（{status?.features.length ?? 0} 项）</summary>
+        <ul className="ai-features-grid">
           {status?.features.map((f) => (
-            <li key={f.id} style={{ padding: "0.25rem 0" }}>
-              {f.name}
-            </li>
+            <li key={f.id}>{f.name}</li>
           ))}
         </ul>
-      </section>
+      </details>
     </div>
   );
 }
@@ -239,22 +324,14 @@ function AiAction({
   return (
     <button
       type="button"
-      className={busyBtnClass("btn btn-ghost", loading)}
+      className={busyBtnClass("btn btn-ghost ai-action-tile", loading)}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       onClick={onClick}
-      style={{
-        flexDirection: "column",
-        alignItems: "flex-start",
-        padding: "0.75rem",
-        height: "auto",
-        textAlign: "left",
-        border: "1px solid var(--border)",
-      }}
     >
-      <span className="btn-busy-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", width: "100%" }}>
-        <strong style={{ color: "var(--accent)", fontSize: "0.9rem" }}>{loading ? "处理中…" : label}</strong>
-        <span style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: "0.25rem" }}>{desc}</span>
+      <span className="btn-busy-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+        <strong>{loading ? "处理中…" : label}</strong>
+        <span className="ai-action-desc">{desc}</span>
       </span>
     </button>
   );

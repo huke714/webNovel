@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { ActionStatusBar, BusyButton, type ActionStatusState } from "@/components/ActionStatus";
+import { CompactScrollPanel, isCompactList } from "@/components/CompactScroll";
 
 type ProviderConfig = {
   id: string;
@@ -21,21 +22,32 @@ type AiConfig = {
   hint: string;
 };
 
-type KeyInputs = {
-  deepseek_api_key: string;
-  openai_api_key: string;
-  qwen_api_key: string;
+const PROVIDER_LINKS: Record<string, string> = {
+  deepseek: "https://platform.deepseek.com/",
+  openai: "https://platform.openai.com/api-keys",
+  qwen: "https://dashscope.aliyuncs.com/",
+  xiaomi: "https://mimo-v2.com/settings/api-keys",
 };
 
-const EMPTY_INPUTS: KeyInputs = {
-  deepseek_api_key: "",
-  openai_api_key: "",
-  qwen_api_key: "",
+const PROVIDER_HINTS: Record<string, string> = {
+  xiaomi:
+    "须在 mimo-v2.com 控制台创建 API Key，只粘贴密钥字符串（勿粘贴英文提示文案）。默认模型 mimo-v2-flash。",
 };
 
-export function AiKeyConfig({ onSaved }: { onSaved?: () => void }) {
+function apiKeyField(providerId: string) {
+  return `${providerId}_api_key`;
+}
+
+type Props = {
+  onSaved?: () => void;
+  embedded?: boolean;
+  /** 将输入框中的草稿 Key 同步给 AiHub，供顶部「测试连接」使用 */
+  onDraftKeysChange?: (drafts: Record<string, string>) => void;
+};
+
+export function AiKeyConfig({ onSaved, embedded, onDraftKeysChange }: Props) {
   const [config, setConfig] = useState<AiConfig | null>(null);
-  const [inputs, setInputs] = useState<KeyInputs>(EMPTY_INPUTS);
+  const [inputs, setInputs] = useState<Record<string, string>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -45,7 +57,7 @@ export function AiKeyConfig({ onSaved }: { onSaved?: () => void }) {
       .get<AiConfig>("/ai/config")
       .then((c) => {
         setConfig(c);
-        setInputs(EMPTY_INPUTS);
+        setInputs({});
         setTouched({});
       })
       .catch(() => setConfig(null));
@@ -55,7 +67,14 @@ export function AiKeyConfig({ onSaved }: { onSaved?: () => void }) {
     load();
   }, [load]);
 
-  const setField = (field: keyof KeyInputs, value: string) => {
+  useEffect(() => {
+    onDraftKeysChange?.(inputs);
+  }, [inputs, onDraftKeysChange]);
+
+  const providers = config?.providers ?? [];
+  const compact = isCompactList(providers.length, 4);
+
+  const setField = (field: string, value: string) => {
     setInputs((prev) => ({ ...prev, [field]: value }));
     setTouched((prev) => ({ ...prev, [field]: true }));
   };
@@ -64,8 +83,8 @@ export function AiKeyConfig({ onSaved }: { onSaved?: () => void }) {
     setSaving(true);
     setMessage(null);
     const payload: Record<string, string> = {};
-    (Object.keys(inputs) as (keyof KeyInputs)[]).forEach((field) => {
-      if (touched[field] && inputs[field].trim()) {
+    Object.entries(touched).forEach(([field, isTouched]) => {
+      if (isTouched && (inputs[field] || "").trim()) {
         payload[field] = inputs[field].trim();
       }
     });
@@ -77,7 +96,7 @@ export function AiKeyConfig({ onSaved }: { onSaved?: () => void }) {
     try {
       const updated = await api.put<AiConfig>("/ai/config", payload);
       setConfig(updated);
-      setInputs(EMPTY_INPUTS);
+      setInputs({});
       setTouched({});
       setMessage("已保存并生效，无需重启 API");
       onSaved?.();
@@ -89,12 +108,7 @@ export function AiKeyConfig({ onSaved }: { onSaved?: () => void }) {
   };
 
   const clearProvider = async (providerId: string) => {
-    const field =
-      providerId === "deepseek"
-        ? "deepseek_api_key"
-        : providerId === "openai"
-          ? "openai_api_key"
-          : "qwen_api_key";
+    const field = apiKeyField(providerId);
     setSaving(true);
     try {
       const updated = await api.put<AiConfig>("/ai/config", { [field]: "" });
@@ -108,52 +122,74 @@ export function AiKeyConfig({ onSaved }: { onSaved?: () => void }) {
     }
   };
 
-  return (
-    <section className="card" style={{ marginBottom: "1rem" }}>
-      <h2 style={{ fontSize: "1.1rem", marginBottom: "0.5rem" }}>配置 API Key</h2>
-      <p style={{ color: "var(--muted)", fontSize: "0.85rem", marginBottom: "1rem" }}>
-        {config?.hint || "加载中…"}
-      </p>
+  const inner = (
+    <>
+      <div className="ai-panel-head">
+        {embedded ? <span className="ai-panel-step">1</span> : null}
+        <h2 className="ai-panel-title">配置 API Key</h2>
+      </div>
+      <p className="ai-panel-desc">{config?.hint || "加载中…"}</p>
 
-      <ProviderKeyRow
-        label="DeepSeek"
-        configured={config?.providers.find((p) => p.id === "deepseek")?.configured}
-        masked={config?.providers.find((p) => p.id === "deepseek")?.masked_key}
-        placeholder="sk-..."
-        value={inputs.deepseek_api_key}
-        onChange={(v) => setField("deepseek_api_key", v)}
-        onClear={() => clearProvider("deepseek")}
-        linkHref="https://platform.deepseek.com/"
-      />
+      <CompactScrollPanel compact={compact} className="ai-key-provider-list" aria-label="模型 API Key 列表">
+        <div className="ai-provider-grid">
+          {providers.map((p) => {
+            const field = apiKeyField(p.id);
+            const link = PROVIDER_LINKS[p.id];
+            return (
+              <article
+                key={p.id}
+                className={`ai-provider-card${p.configured ? " is-configured" : ""}`}
+              >
+                <div className="ai-provider-card-head">
+                  <div>
+                    <span className="ai-provider-card-name">{p.name}</span>
+                    <span className="ai-provider-card-model">{p.default_model}</span>
+                  </div>
+                  <span className="ai-provider-card-badge">{p.configured ? "已配置" : "未配置"}</span>
+                </div>
+                {link ? (
+                  <a className="ai-provider-card-link" href={link} target="_blank" rel="noreferrer">
+                    获取 API Key →
+                  </a>
+                ) : null}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder={p.id === "xiaomi" ? "MiMo API Key" : "粘贴 API Key"}
+                  value={inputs[field] || ""}
+                  onChange={(e) => setField(field, e.target.value)}
+                />
+                {p.configured && !inputs[field] ? (
+                  <p className="ai-provider-card-hint">当前：{p.masked_key || "已配置"}</p>
+                ) : null}
+                {PROVIDER_HINTS[p.id] ? (
+                  <p className="ai-provider-card-hint">{PROVIDER_HINTS[p.id]}</p>
+                ) : null}
+                {p.configured ? (
+                  <div className="ai-provider-card-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ fontSize: "0.72rem", padding: "0.2rem 0.45rem" }}
+                      onClick={() => clearProvider(p.id)}
+                      disabled={saving}
+                    >
+                      清除 Key
+                    </button>
+                  </div>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      </CompactScrollPanel>
 
-      <ProviderKeyRow
-        label="OpenAI"
-        configured={config?.providers.find((p) => p.id === "openai")?.configured}
-        masked={config?.providers.find((p) => p.id === "openai")?.masked_key}
-        placeholder="sk-..."
-        value={inputs.openai_api_key}
-        onChange={(v) => setField("openai_api_key", v)}
-        onClear={() => clearProvider("openai")}
-        linkHref="https://platform.openai.com/api-keys"
-      />
-
-      <ProviderKeyRow
-        label="通义千问"
-        configured={config?.providers.find((p) => p.id === "qwen")?.configured}
-        masked={config?.providers.find((p) => p.id === "qwen")?.masked_key}
-        placeholder="sk-..."
-        value={inputs.qwen_api_key}
-        onChange={(v) => setField("qwen_api_key", v)}
-        onClear={() => clearProvider("qwen")}
-        linkHref="https://dashscope.console.aliyun.com/"
-      />
-
-      <p style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: "0.75rem" }}>
-        密钥仅保存在本机 <code className="ai-code">data/ai_secrets.json</code>，不会提交 Git。也可继续在{" "}
+      <p className="ai-panel-hint">
+        密钥保存在本机 <code className="ai-code">data/ai_secrets.json</code>，不提交 Git；也可在{" "}
         <code className="ai-code">.env</code> 中配置。
       </p>
 
-      <div style={{ display: "flex", gap: "0.5rem", marginTop: "1rem", flexWrap: "wrap" }}>
+      <div className="ai-panel-foot">
         <BusyButton type="button" className="btn btn-primary" onClick={save} busy={saving} busyLabel="保存中…">
           保存 API Key
         </BusyButton>
@@ -176,66 +212,15 @@ export function AiKeyConfig({ onSaved }: { onSaved?: () => void }) {
               : null) as ActionStatusState
         }
       />
-    </section>
+    </>
   );
-}
 
-function ProviderKeyRow({
-  label,
-  configured,
-  masked,
-  placeholder,
-  value,
-  onChange,
-  onClear,
-  linkHref,
-}: {
-  label: string;
-  configured?: boolean;
-  masked?: string;
-  placeholder: string;
-  value: string;
-  onChange: (v: string) => void;
-  onClear: () => void;
-  linkHref: string;
-}) {
+  if (embedded) {
+    return <div className="ai-panel">{inner}</div>;
+  }
   return (
-    <div
-      style={{
-        marginBottom: "1rem",
-        paddingBottom: "1rem",
-        borderBottom: "1px solid var(--border)",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.35rem" }}>
-        <label style={{ fontWeight: 600, fontSize: "0.9rem" }}>
-          {label}{" "}
-          <span style={{ color: configured ? "var(--success)" : "var(--muted)", fontWeight: 400 }}>
-            {configured ? `（已配置 ${masked}）` : "（未配置）"}
-          </span>
-        </label>
-        <a href={linkHref} target="_blank" rel="noreferrer" style={{ fontSize: "0.75rem" }}>
-          获取 Key
-        </a>
-      </div>
-      <input
-        type="password"
-        autoComplete="off"
-        placeholder={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        style={{ width: "100%", marginBottom: "0.35rem" }}
-      />
-      {configured && (
-        <button
-          type="button"
-          className="btn btn-ghost"
-          style={{ fontSize: "0.75rem", padding: "0.25rem 0.5rem" }}
-          onClick={onClear}
-        >
-          清除此 Key
-        </button>
-      )}
-    </div>
+    <section className="card" style={{ marginBottom: "1rem" }}>
+      {inner}
+    </section>
   );
 }

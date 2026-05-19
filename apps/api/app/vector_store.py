@@ -53,6 +53,9 @@ class VectorStore:
         col.upsert(ids=[doc_id], documents=[summary], metadatas=[metadata])
         return doc_id
 
+    def delete_chapter_summary(self, chapter_id: str) -> None:
+        self.delete("chapter_summaries", self._doc_id("ch", chapter_id))
+
     def upsert_key_event(
         self,
         event_id: str,
