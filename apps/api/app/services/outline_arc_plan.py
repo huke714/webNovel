@@ -23,10 +23,35 @@ class ChapterArc:
     start: int
     end: int
     theme: str
+    milestones: tuple[str, ...] = ()
+    closing_hook: str = ""
 
     @property
     def chapter_count(self) -> int:
         return max(0, self.end - self.start + 1)
+
+
+def chapter_arc_from_metadata(data: dict) -> ChapterArc | None:
+    if not isinstance(data, dict):
+        return None
+    try:
+        start, end = int(data["start"]), int(data["end"])
+        theme = str(data.get("theme") or "").strip()
+    except (KeyError, TypeError, ValueError):
+        return None
+    if start < 1 or end < start or not theme:
+        return None
+    raw_ms = data.get("milestones")
+    milestones: tuple[str, ...] = ()
+    if isinstance(raw_ms, list):
+        milestones = tuple(str(m).strip() for m in raw_ms if str(m).strip())[:8]
+    return ChapterArc(
+        start=start,
+        end=end,
+        theme=theme,
+        milestones=milestones,
+        closing_hook=str(data.get("closing_hook") or "").strip(),
+    )
 
 
 def parse_chapter_arcs(text: str) -> list[ChapterArc]:
@@ -65,6 +90,77 @@ def normalize_arcs_for_generation(arcs: list[ChapterArc]) -> list[ChapterArc]:
 
 def sum_normalized_arc_chapters(arcs: list[ChapterArc]) -> int:
     return sum(a.chapter_count for a in normalize_arcs_for_generation(arcs))
+
+
+def rebalance_arcs_to_target(arcs: list[ChapterArc], target: int) -> list[ChapterArc]:
+    """将阶段边界对齐至 1..target，优先延展相邻阶段，不插入泛化 filler 主题。"""
+    if not arcs or target < 1:
+        return []
+    normalized = normalize_arcs_for_generation(arcs)
+    if not normalized:
+        return []
+    merged: list[ChapterArc] = []
+    for arc in normalized:
+        if not merged:
+            start = 1 if arc.start > 1 else arc.start
+            merged.append(
+                ChapterArc(
+                    start,
+                    arc.end,
+                    arc.theme,
+                    milestones=arc.milestones,
+                    closing_hook=arc.closing_hook,
+                )
+            )
+            continue
+        prev = merged[-1]
+        if arc.start > prev.end + 1:
+            merged[-1] = ChapterArc(
+                prev.start,
+                arc.start - 1,
+                prev.theme,
+                milestones=prev.milestones,
+                closing_hook=prev.closing_hook,
+            )
+        start = max(arc.start, merged[-1].end + 1)
+        if start > arc.end:
+            continue
+        merged.append(
+            ChapterArc(
+                start,
+                arc.end,
+                arc.theme,
+                milestones=arc.milestones,
+                closing_hook=arc.closing_hook,
+            )
+        )
+    if not merged:
+        return []
+    last = merged[-1]
+    if last.end < target:
+        merged[-1] = ChapterArc(
+            last.start,
+            target,
+            last.theme,
+            milestones=last.milestones,
+            closing_hook=last.closing_hook,
+        )
+    trimmed: list[ChapterArc] = []
+    for arc in merged:
+        if arc.start > target:
+            break
+        end = min(arc.end, target)
+        if arc.start <= end:
+            trimmed.append(
+                ChapterArc(
+                    arc.start,
+                    end,
+                    arc.theme,
+                    milestones=arc.milestones,
+                    closing_hook=arc.closing_hook,
+                )
+            )
+    return normalize_arcs_for_generation(trimmed)
 
 
 def expand_arcs_to_target(arcs: list[ChapterArc], target: int) -> list[ChapterArc]:
@@ -131,7 +227,13 @@ def build_arc_count_rule(arcs: list[ChapterArc], chapter_count: int) -> str:
     return "\n".join(lines)
 
 
-def build_arc_stage_directive(arc: ChapterArc, batch_start: int, batch_end: int) -> str:
+def build_arc_stage_directive(
+    arc: ChapterArc,
+    batch_start: int,
+    batch_end: int,
+    *,
+    next_arc: ChapterArc | None = None,
+) -> str:
     """生成本批章节须遵循的阶段梗概说明（用于分阶段目录生成）。"""
     total = arc.chapter_count
     pos_start = batch_start - arc.start + 1
@@ -140,15 +242,29 @@ def build_arc_stage_directive(arc: ChapterArc, batch_start: int, batch_end: int)
         f"阶段范围：第 {arc.start}–{arc.end} 章（本阶段共 {total} 章）",
         f"阶段剧情梗概：{arc.theme}",
         f"本批须生成：第 {batch_start}–{batch_end} 章（本阶段内第 {pos_start}–{pos_end} 章）。",
-        "",
-        "硬性要求：",
-        "1. 每一章的 title 与 core_events 必须服务于上述阶段梗概，按章序推进该阶段故事线；",
-        "2. 不得写成与梗概无关的支线，不得跳至其他阶段或全书终局剧情；",
-        "3. 若梗概含多个要素（如「侯府生存+隐忍反击」），须在本阶段全部章节中按起承转合分配：",
-        "   前段体现前半要素，后段逐步过渡到后半要素，本批章节落在该阶段的对应进度；",
-        "4. core_events 须写清具体场面与因果，避免空泛「继续冒险」「局势变化」；",
-        "5. 爽点密度须符合本阶段篇幅：禁止把后期高潮、终极翻盘、大结局提前到本阶段。",
     ]
+    if arc.milestones:
+        lines.append("")
+        lines.append("阶段情节点（须在本阶段全部章节中按序落实，本批落在对应进度）：")
+        for i, m in enumerate(arc.milestones, 1):
+            lines.append(f"  {i}. {m}")
+    if arc.closing_hook:
+        lines.append(f"阶段末留白/钩子：{arc.closing_hook}")
+    if next_arc and next_arc.theme:
+        lines.append(
+            f"下阶段方向（第 {next_arc.start} 章起，**禁止在本批提前写出**）：{next_arc.theme[:100]}"
+        )
+    lines.extend(
+        [
+            "",
+            "硬性要求：",
+            "1. 每一章的 title 与 core_events 必须服务于上述阶段梗概，按章序推进该阶段故事线；",
+            "2. 不得写成与梗概无关的支线，不得跳至其他阶段或全书终局剧情；",
+            "3. 若梗概含多个要素，须在本阶段全部章节中按起承转合分配，本批章节落在该阶段的对应进度；",
+            "4. core_events 须写清具体场面与因果（谁、做了什么、后果），禁止空泛套话；",
+            "5. 爽点密度须符合本阶段篇幅：禁止把后期高潮、终极翻盘、大结局提前到本阶段。",
+        ]
+    )
     if pos_start == 1:
         lines.append("6. 本批含本阶段开篇：须交代本阶段起点处境与核心矛盾。")
     if pos_end == total:
@@ -161,18 +277,9 @@ def build_arc_stage_directive(arc: ChapterArc, batch_start: int, batch_end: int)
 def arcs_from_plan_steps(steps: list[dict]) -> list[ChapterArc]:
     out: list[ChapterArc] = []
     for s in steps:
-        if not isinstance(s, dict):
-            continue
-        try:
-            out.append(
-                ChapterArc(
-                    int(s["start"]),
-                    int(s["end"]),
-                    str(s.get("theme") or ""),
-                )
-            )
-        except (KeyError, TypeError, ValueError):
-            continue
+        arc = chapter_arc_from_metadata(s) if isinstance(s, dict) else None
+        if arc:
+            out.append(arc)
     return out
 
 
@@ -211,6 +318,7 @@ def build_stage_isolation_block(
     current: ChapterArc,
     *,
     prior_arcs: list[ChapterArc] | None = None,
+    next_arc: ChapterArc | None = None,
 ) -> str:
     """局部上下文隔离说明：明确模型可见/不可见的规划范围。"""
     lines = [
@@ -234,6 +342,11 @@ def build_stage_isolation_block(
     else:
         lines.append("")
         lines.append("（无前序已规划阶段；本阶段从全书起点按梗概开篇。）")
+    if next_arc and next_arc.theme:
+        lines.append("")
+        lines.append(
+            f"下阶段预告（仅供本阶段结尾留钩，第 {next_arc.start} 章起才展开）：{next_arc.theme[:120]}"
+        )
     lines.append("")
     lines.append(
         f"允许写入范围：仅第 {current.start}–{current.end} 章，且须全部落在「{current.theme}」内。"
@@ -241,7 +354,7 @@ def build_stage_isolation_block(
     return "\n".join(lines)
 
 
-def build_isolated_logline_blurb(book_logline: str, arc: ChapterArc, *, max_len: int = 320) -> str:
+def build_isolated_logline_blurb(book_logline: str, arc: ChapterArc, *, max_len: int = 720) -> str:
     """全书梗概的截断摘录，附加隔离声明，避免模型按全篇展开。"""
     blurb = (book_logline or "").strip()
     if len(blurb) > max_len:
@@ -288,4 +401,12 @@ def build_stage_user_feedback(
 
 
 def arcs_to_metadata(arcs: list[ChapterArc]) -> list[dict]:
-    return [{"start": a.start, "end": a.end, "theme": a.theme} for a in arcs]
+    out: list[dict] = []
+    for a in arcs:
+        item: dict = {"start": a.start, "end": a.end, "theme": a.theme}
+        if a.milestones:
+            item["milestones"] = list(a.milestones)
+        if a.closing_hook:
+            item["closing_hook"] = a.closing_hook
+        out.append(item)
+    return out

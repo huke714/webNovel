@@ -14,6 +14,7 @@ from app.services.outline_manage import (
     clear_outline,
     create_starter_chapter,
     delete_chapter_and_renumber,
+    ensure_chapter_placeholders,
 )
 from app.services.outline_plan import (
     create_outline_plan,
@@ -58,7 +59,7 @@ class OutlineGenerateRequest(BaseModel):
         None,
         ge=5,
         le=300,
-        description="目标章节总数（5–300）；不传则由模型自行安排；可与分阶段规划联用",
+        description="目标章节总数（5–300）；不传则由模型自行安排",
     )
     user_feedback: str = Field("", max_length=8000, description="生成/重做时的补充指引")
 
@@ -101,13 +102,17 @@ class OutlineGenerateOut(BaseModel):
 
 
 class OutlinePlanBuildRequest(BaseModel):
-    chapter_count: int | None = Field(
-        None,
+    chapter_count: int = Field(
+        ...,
         ge=5,
         le=300,
-        description="全书目标章节数；可与分阶段末章对齐",
+        description="全书目标章节数（5–300）",
     )
-    user_feedback: str = Field(..., min_length=1, max_length=8000, description="分阶段规划全文")
+    user_feedback: str = Field(
+        "",
+        max_length=8000,
+        description="可选：对阶段拆分的补充说明（非必填）",
+    )
 
 
 class OutlinePlanStepOut(BaseModel):
@@ -118,6 +123,8 @@ class OutlinePlanStepOut(BaseModel):
     chapter_count: int
     status: str
     generated_at: str | None = None
+    milestones: list[str] = Field(default_factory=list)
+    closing_hook: str = ""
 
 
 class OutlinePlanOut(BaseModel):
@@ -189,6 +196,10 @@ def _plan_to_out(plan: dict) -> OutlinePlanOut:
             chapter_count=int(s.get("chapter_count") or max(0, int(s["end"]) - int(s["start"]) + 1)),
             status=str(s.get("status") or "pending"),
             generated_at=s.get("generated_at"),
+            milestones=[
+                str(m) for m in (s.get("milestones") or []) if str(m).strip()
+            ][:8],
+            closing_hook=str(s.get("closing_hook") or ""),
         )
         for i, s in enumerate(steps_raw)
         if isinstance(s, dict)
@@ -227,7 +238,7 @@ async def build_outline_plan(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """解析分阶段规划并保存生成计划（不调用 LLM）。"""
+    """按目标章数与世界观，由 AI 拆分阶段并保存生成计划。"""
     book = await _assert_book(db, book_id, user.id)
     try:
         plan = await create_outline_plan(
@@ -237,7 +248,12 @@ async def build_outline_plan(
             user_feedback=body.user_feedback,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+        msg = str(e)
+        if "not found" in msg.lower():
+            raise HTTPException(404, msg) from e
+        raise HTTPException(status_code=400, detail=msg) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"阶段拆分失败：{e}") from e
     return _plan_to_out(plan)
 
 
@@ -416,6 +432,53 @@ async def regenerate_outline(
         user,
         db,
     )
+
+
+class EnsureChapterSlotsRequest(BaseModel):
+    chapter_count: int | None = Field(
+        None,
+        ge=1,
+        le=300,
+        description="目标章节总数；不传则使用阶段计划或书籍 metadata",
+    )
+
+
+class EnsureChapterSlotsOut(BaseModel):
+    chapter_count: int
+    created: int
+
+
+@router.post("/chapters/ensure-slots", response_model=EnsureChapterSlotsOut)
+async def ensure_outline_chapter_slots(
+    book_id: uuid.UUID,
+    body: EnsureChapterSlotsRequest = Body(default_factory=EnsureChapterSlotsRequest),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """按目标章节数补齐占位章（无 AI 目录），便于逐章慢写。"""
+    result = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user.id))
+    book = result.scalar_one_or_none()
+    if not book:
+        raise HTTPException(404, "Book not found")
+    target = body.chapter_count
+    if target is None:
+        plan = get_stored_outline_plan(book)
+        if plan and plan.get("target_chapter_count"):
+            target = int(plan["target_chapter_count"])
+        else:
+            meta = book.metadata_ or {}
+            raw = meta.get("target_chapter_count")
+            target = int(raw) if isinstance(raw, (int, float)) else None
+    if target is None or target < 1:
+        raise HTTPException(400, detail="请填写目标章节数，或先拆分阶段计划")
+    before = await db.execute(select(Chapter).where(Chapter.book_id == book_id))
+    prior = len(list(before.scalars().all()))
+    total = await ensure_chapter_placeholders(db, book_id, target)
+    meta = dict(book.metadata_ or {})
+    meta["target_chapter_count"] = target
+    book.metadata_ = meta
+    await db.flush()
+    return EnsureChapterSlotsOut(chapter_count=total, created=max(0, total - prior))
 
 
 @router.post("/chapters", response_model=ManualChapterOut)

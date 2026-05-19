@@ -76,10 +76,17 @@ class BookOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ReferenceWorkOut(BaseModel):
+    title: str
+    focus: str = ""
+    why_fit: str = ""
+
+
 class NarrativeLogicOut(BaseModel):
     studied: bool = False
     studied_at: str | None = None
     logic: dict[str, Any] = Field(default_factory=dict)
+    reference_works: list[ReferenceWorkOut] = Field(default_factory=list)
 
 
 # --- Chapters ---
@@ -107,11 +114,19 @@ class ChapterOut(BaseModel):
 
 
 class ChapterGenerateRequest(BaseModel):
+    """slow_paced：先写正文后定标题（慢节奏）；standard：原有大纲驱动生成。"""
+    mode: str = "slow_paced"
     temp_guidance: str = ""
-    word_count_min: int = 2500
-    word_count_max: int = 4000
+    word_count_min: int = 1500
+    word_count_max: int = 2000
+    slow_brake: bool = Field(False, description="减速模式：几乎不推进剧情，以细节填充")
+    title_style: str = Field("", description="章标题风格提示，留空则按类型推断")
     resolve_foreshadowing_ids: list[UUID] = Field(default_factory=list)
     stream: bool = True
+
+
+class ChapterTitleGenerateOut(BaseModel):
+    title: str
 
 
 class ChapterClearOut(BaseModel):

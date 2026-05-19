@@ -1,7 +1,7 @@
 书名：{{ title }}
 类型：{{ genre }}
 {% if stage_isolated %}
-## 全书背景（局部隔离模式 · 仅供设定锚定）
+## 全书背景（仅供设定锚定，勿按全书篇幅展开）
 {{ logline }}
 
 {{ stage_isolation_block }}
@@ -12,20 +12,27 @@
 ## 叙事逻辑观
 {{ narrative_logic_text }}
 
+## 人物名册（core_events 中姓名须严格一致，禁止自造或改名）
+{% if protagonist_name %}
+**主角：{{ protagonist_name }}**
+{% endif %}
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}{% if r.relations_text %}；关系：{{ r.relations_text }}{% endif %}
+{% else %}
+（人物表为空：先用梗概中的称呼，生成正文前请同步人物表）
+{% endfor %}
+
 ## 已有章节大纲（须严格衔接，不得重复剧情）
 {{ existing_summary }}
 
 请**续写**第 {{ start_index }} 章至第 {{ end_index }} 章，共 **{{ chapter_count }}** 章（不多不少）。
-每章须含：title、core_events（2–4条）、shuangdian_type、emotion_curve（3–5节点）、target_words（约3000）。
+每章须含：title、core_events（2–4条，每条≤50字）、shuangdian_type、emotion_curve（3–5节点）、target_words（约3000）。
 {% if arc_stage_directive %}
 ## 本阶段大纲（最高优先级，必须严格遵循）
 {{ arc_stage_directive }}
 {% elif arc_theme %}
 ## 本批所属阶段
 第 {{ arc_start }}–{{ arc_end }} 章阶段梗概：{{ arc_theme }}
-{% endif %}
-{% if protagonist_name %}
-主角：{{ protagonist_name }}（core_events 中须使用名册姓名）
 {% endif %}
 {% if user_feedback %}
 ## 作者补充指引（在本批章节中落实，且不得违背阶段梗概）

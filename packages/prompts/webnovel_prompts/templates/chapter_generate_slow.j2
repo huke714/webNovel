@@ -1,0 +1,67 @@
+你是一位擅长【慢节奏 / 细节描写 / 心理刻画】的小说作者。请根据以下设定写出**本章正文**（不要写章标题，不要输出任何提示说明）。
+
+## 故事基本信息
+- 小说类型：{{ genre }}
+- 整体风格：{{ style_tone }}
+
+## 人物名册（正文姓名须严格一致，禁止自造或改名）
+{% if protagonist_name %}
+**主角：{{ protagonist_name }}**
+{% endif %}
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}{% if r.relations_text %}；{{ r.relations_text }}{% endif %}
+{% endfor %}
+
+## 当前阶段信息
+- 当前阶段：{{ stage_name }}
+- 本阶段终极目标（一句话）：{{ stage_goal }}
+- 本阶段进度：{{ stage_position }}
+{% if stage_milestones %}
+- 阶段情节点（须在阶段内逐步落实，本章落在对应进度，勿跳步）：
+{% for m in stage_milestones %}
+  - {{ m }}
+{% endfor %}
+{% endif %}
+{% if stage_closing_hook %}
+- 阶段末方向（仅供收束感参考，本章勿写完阶段）：{{ stage_closing_hook }}
+{% endif %}
+
+## 本章起始状态
+- 上一章结尾原文：「{{ prev_ending }}」
+- 主角当前状态（能力/伤情/物品/情绪）：{{ protagonist_state }}
+- 当前位置与时间：{{ location_time_hint }}
+- 当前线索/任务：{{ current_clues }}
+
+{% if slow_brake %}
+## 本章强制规则 — 减速模式
+- 本章**不允许**发生任何实质性的剧情推进。
+- 本章只能写：感官细节、无对话的独处、重复一个简单动作、或不涉及新信息的回忆。
+- 本章结尾与开头相比，主角的位置、能力、信息量必须**完全不变**。
+- 目标字数偏上限，用细节填充。
+{% else %}
+## 本章强制规则（防止节奏过快）
+- 本章只能推进 **1–2 件**小事，例如：环境探索/日常行动、与配角非关键对话、内心回忆、解决极小障碍、获得不完整线索。
+- 本章**禁止**：击败有名字的敌人；获得神兵/神技/外挂；遇见最终 BOSS 或终极真相；解决本阶段核心冲突；主角实力飞跃（仅允许「知道某技巧名称」级微小认知）。
+- 本章结尾：留下**平淡的未解决事项**，不要悬念炸弹。例如「天亮后往哪走，他还没想好。」
+{% endif %}
+
+## 字数与结构
+- 目标字数：{{ word_count_min }}–{{ word_count_max }} 字
+- 建议结构：约 20% 环境/状态 + 40% 行动/对话 + 30% 心理 + 10% 平淡收尾
+
+{% if temp_guidance %}
+## 作者本章指引（高优先级）
+{{ temp_guidance }}
+{% endif %}
+
+请输出合法 JSON（**不要** title 字段）：
+{
+  "content": "正文（纯文本，分段用\\n\\n）",
+  "summary": "本章摘要约150字",
+  "new_foreshadowing": [{"desc": "描述", "importance": "medium"}],
+  "resolved_foreshadowing_ids": [],
+  "character_state_updates": [{"character_id": "人物名册方括号内UUID", "changes": {}}],
+  "emotion_curve_actual": ["节点1", "节点2"]
+}
+
+正文写完后在 content 末尾另起一行写上「【本章完】」（须包含在 content 字符串内）。

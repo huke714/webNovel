@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import Book, Chapter, Character, Foreshadowing, Volume
+from app.models import Book, Chapter, Character, Foreshadowing, Volume, WorldSetting
 from app.services.character_roster import (
     ensure_story_cast,
     format_character_roster,
@@ -23,12 +23,12 @@ from app.services.outline_arc_plan import (
     arcs_to_metadata,
     build_stage_isolation_block,
     build_stage_user_feedback,
-    expand_arcs_to_target,
-    infer_chapter_count_from_arcs,
-    parse_chapter_arcs,
+    chapter_arc_from_metadata,
+    rebalance_arcs_to_target,
     sanitize_extra_feedback_for_stage,
     strip_arc_lines,
 )
+from app.services.outline_arc_split import split_arcs_with_ai
 from app.services.outline_generate import (
     MAX_CHAPTER_COUNT,
     MIN_CHAPTER_COUNT,
@@ -53,7 +53,7 @@ def _utc_now_iso() -> str:
 
 
 def _step_dict(arc: ChapterArc, index: int, *, status: str = "pending") -> dict[str, Any]:
-    return {
+    step: dict[str, Any] = {
         "index": index,
         "start": arc.start,
         "end": arc.end,
@@ -62,10 +62,15 @@ def _step_dict(arc: ChapterArc, index: int, *, status: str = "pending") -> dict[
         "status": status,
         "generated_at": None,
     }
+    if arc.milestones:
+        step["milestones"] = list(arc.milestones)
+    if arc.closing_hook:
+        step["closing_hook"] = arc.closing_hook
+    return step
 
 
 def build_plan_steps(arcs: list[ChapterArc], target: int) -> list[dict[str, Any]]:
-    normalized = expand_arcs_to_target(arcs, target)
+    normalized = rebalance_arcs_to_target(arcs, target)
     return [_step_dict(arc, i + 1) for i, arc in enumerate(normalized)]
 
 
@@ -114,33 +119,35 @@ async def create_outline_plan(
     db: AsyncSession,
     book: Book,
     *,
-    chapter_count: int | None,
-    user_feedback: str,
+    chapter_count: int,
+    user_feedback: str = "",
 ) -> dict[str, Any]:
-    raw = (user_feedback or "").strip()
-    parsed = parse_chapter_arcs(raw)
-    if not parsed:
-        raise ValueError(
-            "未识别到分阶段规划。请按行填写，例如：1~30章：侯府生存+隐忍反击"
-        )
-    inferred = infer_chapter_count_from_arcs(parsed)
-    target = chapter_count if chapter_count is not None else inferred
-    if target is None:
-        raise ValueError("请填写目标章节数，或与分阶段规划末章一致（如 300）")
+    target = chapter_count
     if target < MIN_CHAPTER_COUNT or target > MAX_CHAPTER_COUNT:
         raise ValueError(f"目标章节数须在 {MIN_CHAPTER_COUNT}–{MAX_CHAPTER_COUNT} 之间")
-    if inferred is not None and target < inferred:
-        raise ValueError(
-            f"目标章节数（{target}）小于分阶段规划末章（{inferred}），请设为 {inferred} 或以上"
-        )
 
-    plan_arcs = expand_arcs_to_target(parsed, target)
-    extra = strip_arc_lines(raw)
+    world_r = await db.execute(select(WorldSetting).where(WorldSetting.book_id == book.id))
+    world = world_r.scalar_one_or_none()
+    logic = await ensure_narrative_logic(db, book)
+    logic_text = format_narrative_logic_text(logic)
+
+    settings = get_settings()
+    router = ModelRouter(settings.resolved_model_config_path())
+    parsed = await split_arcs_with_ai(
+        router,
+        book,
+        world,
+        narrative_logic_text=logic_text,
+        chapter_count=target,
+        user_feedback=user_feedback,
+    )
+    plan_arcs = rebalance_arcs_to_target(parsed, target)
+    extra = strip_arc_lines((user_feedback or "").strip())
     plan: dict[str, Any] = {
         "target_chapter_count": target,
         "extra_feedback": extra,
         "arcs": arcs_to_metadata(plan_arcs),
-        "steps": build_plan_steps(parsed, target),
+        "steps": build_plan_steps(plan_arcs, target),
         "created_at": _utc_now_iso(),
         "updated_at": _utc_now_iso(),
     }
@@ -249,17 +256,18 @@ async def generate_outline_plan_step(
 
     plan = get_stored_outline_plan(book)
     if not plan:
-        raise ValueError("请先在「大纲」页解析并保存分阶段生成计划")
+        raise ValueError("请先在「大纲」页设定章节数并「AI 拆分阶段计划」")
 
     steps = plan.get("steps")
     if not isinstance(steps, list) or step_index > len(steps):
         raise ValueError(f"无效的阶段序号（当前共 {len(steps) if isinstance(steps, list) else 0} 个阶段）")
 
     step = steps[step_index - 1]
-    arc = ChapterArc(
-        start=int(step["start"]),
-        end=int(step["end"]),
-        theme=str(step.get("theme") or ""),
+    arc_meta = step if isinstance(step, dict) else {}
+    arc = chapter_arc_from_metadata(arc_meta) or ChapterArc(
+        int(step["start"]),
+        int(step["end"]),
+        str(step.get("theme") or ""),
     )
     if arc.start < 1 or arc.end < arc.start:
         raise ValueError("阶段章节范围无效")
@@ -296,14 +304,11 @@ async def generate_outline_plan_step(
     if not all_arcs:
         arcs_meta = plan.get("arcs")
         if isinstance(arcs_meta, list):
-            all_arcs = [
-                ChapterArc(int(a["start"]), int(a["end"]), str(a.get("theme") or ""))
-                for a in arcs_meta
-                if isinstance(a, dict)
-            ]
+            all_arcs = [a for m in arcs_meta if (a := chapter_arc_from_metadata(m))]
     prior_arcs = [a for a in all_arcs if a.end < arc.start]
+    next_arc = next((a for a in all_arcs if a.start > arc.end), None)
     extra_sanitized = sanitize_extra_feedback_for_stage(extra_feedback, arc, all_arcs)
-    isolation_block = build_stage_isolation_block(arc, prior_arcs=prior_arcs)
+    isolation_block = build_stage_isolation_block(arc, prior_arcs=prior_arcs, next_arc=next_arc)
     stage_feedback = build_stage_user_feedback(arc, extra_sanitized)
 
     settings = get_settings()
@@ -315,9 +320,11 @@ async def generate_outline_plan_step(
         existing=existing_defs,
         protagonist=protagonist,
         logic_text=logic_text,
+        character_roster=roster,
         user_feedback=stage_feedback,
         isolate_stage_context=True,
         stage_isolation_block=isolation_block,
+        next_arc=next_arc,
     )
 
     created = await _persist_arc_volume(db, book_id, arc, arc_defs, names, protagonist)
@@ -334,9 +341,9 @@ async def generate_outline_plan_step(
     if all_done and refresh_foreshadowings_on_complete:
         target = int(plan.get("target_chapter_count") or arc.end)
         plan_arcs = [
-            ChapterArc(int(a["start"]), int(a["end"]), str(a.get("theme") or ""))
-            for a in (plan.get("arcs") or [])
-            if isinstance(a, dict)
+            a
+            for m in (plan.get("arcs") or [])
+            if isinstance(m, dict) and (a := chapter_arc_from_metadata(m))
         ]
         await db.execute(delete(Foreshadowing).where(Foreshadowing.book_id == book_id))
         defs = await _generate_foreshadowings_for_plan(

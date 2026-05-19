@@ -45,4 +45,5 @@
 {% endif %}
 
 输出格式（仅 JSON）：
-{"chapters":[{"title":"章名","core_events":[],"shuangdian_type":"","emotion_curve":[],"target_words":3000}]}{% if refresh_foreshadowings %},"foreshadowings":[{"description":"","importance":"medium","plant_chapter_index":{{ from_order }}}]{% endif %}}
+{"chapters":[{"title":"章名","core_events":[],"shuangdian_type":"","emotion_curve":[],"target_words":3000}]{% if refresh_foreshadowings %},"foreshadowings":[{"description":"","importance":"medium","plant_chapter_index":{{ from_order }}}]{% endif %}
+}

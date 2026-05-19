@@ -208,6 +208,44 @@ async def renumber_chapters(db: AsyncSession, book_id: uuid.UUID) -> int:
     return len(chapters)
 
 
+async def ensure_chapter_placeholders(
+    db: AsyncSession,
+    book_id: uuid.UUID,
+    target_count: int,
+) -> int:
+    """按目标章节数创建占位章（仅序号与默认标题，无 AI 目录）。"""
+    if target_count < 1:
+        return 0
+    vol = await _get_or_create_default_volume(db, book_id)
+    result = await db.execute(
+        select(Chapter).where(Chapter.book_id == book_id).order_by(Chapter.order_index)
+    )
+    existing = list(result.scalars().all())
+    current = len(existing)
+    if current >= target_count:
+        return current
+    max_order = max((c.order_index for c in existing), default=0)
+    empty_outline = {
+        "core_events": [],
+        "shuangdian_type": "",
+        "emotion_curve": [],
+        "target_words": 2000,
+    }
+    for i in range(current + 1, target_count + 1):
+        max_order += 1
+        db.add(
+            Chapter(
+                book_id=book_id,
+                volume_id=vol.id,
+                order_index=max_order,
+                title=f"第{max_order}章",
+                outline_snapshot=empty_outline,
+            )
+        )
+    await db.flush()
+    return target_count
+
+
 async def add_manual_chapter(
     db: AsyncSession,
     book_id: uuid.UUID,

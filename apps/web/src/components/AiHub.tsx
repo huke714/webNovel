@@ -17,10 +17,11 @@ type AiStatus = {
 type Props = {
   bookId?: string;
   onNavigateWrite?: () => void;
+  onNavigateOutline?: () => void;
   onAfterAction?: () => void;
 };
 
-export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
+export function AiHub({ bookId, onNavigateWrite, onNavigateOutline, onAfterAction }: Props) {
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [testProviderId, setTestProviderId] = useState("deepseek");
   const [draftKeys, setDraftKeys] = useState<Record<string, string>>({});
@@ -28,7 +29,6 @@ export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
   const [testResult, setTestResult] = useState<string | null>(null);
   const [testOk, setTestOk] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [outlineChapterCount, setOutlineChapterCount] = useState(30);
   const action = useActionFeedback();
 
   const loadStatus = useCallback(() => {
@@ -181,18 +181,6 @@ export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
           <h3 className="ai-panel-title" style={{ marginBottom: "0.75rem" }}>
             本书 AI 创作
           </h3>
-          <label className="ai-outline-field">
-            目标章节数
-            <input
-              type="number"
-              min={5}
-              max={300}
-              value={outlineChapterCount}
-              onChange={(e) => setOutlineChapterCount(Number(e.target.value))}
-              disabled={!!busy}
-            />
-            <span>（5–300；分阶段规划请到大纲页）</span>
-          </label>
           <div className="ai-actions-grid">
             <AiAction
               label="生成世界观"
@@ -211,38 +199,10 @@ export function AiHub({ bookId, onNavigateWrite, onAfterAction }: Props) {
               }
             />
             <AiAction
-              label="生成大纲"
-              desc="分卷分章"
-              disabled={!!busy}
-              loading={busy === "outline"}
-              onClick={() => {
-                const count = outlineChapterCount;
-                if (!Number.isFinite(count) || count < 5 || count > 300) {
-                  action.setStatus({ phase: "error", message: "章节数须在 5–300 之间" });
-                  return;
-                }
-                void run(
-                  "outline",
-                  `正在 AI 生成 ${count} 章大纲…`,
-                  async () => {
-                    if (
-                      !confirm(
-                        `将清空现有章节与正文，并 AI 生成 ${count} 章分卷大纲。确定继续？`
-                      )
-                    ) {
-                      throw new Error("已取消");
-                    }
-                    const res = await api.post<{ chapter_count: number; target_chapter_count?: number }>(
-                      `/books/${bookId}/outline/regenerate`,
-                      { replace: true, chapter_count: count }
-                    );
-                    if (res.target_chapter_count && res.chapter_count === res.target_chapter_count) {
-                      return `大纲已生成 ${res.chapter_count} 章（与设定一致），请到「大纲」页查看`;
-                    }
-                    return `大纲已生成 ${res.chapter_count} 章（目标 ${count} 章），请到「大纲」页查看`;
-                  }
-                );
-              }}
+              label="章节目录"
+              desc="拆分与生成"
+              disabled={!!busy || !onNavigateOutline}
+              onClick={() => onNavigateOutline?.()}
             />
             <AiAction
               label="提取文风"

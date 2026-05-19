@@ -4,11 +4,20 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
 
+type ReferenceWork = {
+  title: string;
+  focus?: string;
+  why_fit?: string;
+};
+
 type NarrativeLogic = {
   studied: boolean;
   studied_at?: string | null;
+  reference_works?: ReferenceWork[];
   logic: {
     genre_positioning?: string;
+    reference_works?: ReferenceWork[];
+    reference_insights?: { from?: string; pattern?: string; why_fit?: string }[];
     core_logic?: {
       central_conflict?: string;
       premise_chain?: string[];
@@ -62,13 +71,21 @@ export function NarrativeLogicPanel({ bookId, onStudied }: Props) {
         );
         setData(r);
         onStudied?.();
-        return "叙事逻辑观已建立，可继续生成世界观与大纲";
+        const names = (r.reference_works ?? r.logic?.reference_works ?? [])
+          .map((w) => w.title)
+          .filter(Boolean);
+        if (names.length) {
+          return `叙事逻辑观已建立，借鉴：${names.slice(0, 6).join("、")}${names.length > 6 ? " 等" : ""}`;
+        }
+        return "叙事逻辑观已建立，可继续生成世界观并拆分阶段";
       }
     );
   };
 
   const logic = data?.logic;
   const core = logic?.core_logic;
+  const referenceWorks =
+    (data?.reference_works?.length ? data.reference_works : logic?.reference_works) ?? [];
 
   return (
     <>
@@ -76,7 +93,7 @@ export function NarrativeLogicPanel({ bookId, onStudied }: Props) {
       <div className="card" style={{ marginBottom: "1rem" }}>
         <h3 style={{ fontSize: "1rem", marginBottom: "0.5rem", color: "var(--accent)" }}>叙事逻辑观</h3>
         <p style={{ fontSize: "0.85rem", color: "var(--muted)", marginBottom: "0.75rem" }}>
-          生成世界观与大纲前，AI 会借鉴同类佳作的结构与情感逻辑，建立「深入人心、反堆砌、反套路」的叙事逻辑观，再展开设定与分章。
+          学习时将借鉴同类型佳作的结构与情感逻辑（仅抽象规律，不抄剧情）。学习完成后会列出具体借鉴的作品名称。
         </p>
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
           <BusyButton
@@ -114,6 +131,24 @@ export function NarrativeLogicPanel({ bookId, onStudied }: Props) {
                 {logic.genre_positioning}
               </p>
             )}
+            {referenceWorks.length > 0 ? (
+              <div style={{ marginBottom: "0.65rem" }}>
+                <strong>借鉴佳作（结构与情感逻辑）：</strong>
+                <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem" }}>
+                  {referenceWorks.map((w) => (
+                    <li key={w.title} style={{ marginBottom: "0.25rem" }}>
+                      《{w.title}》
+                      {w.focus ? <span style={{ color: "var(--muted)" }}> — {w.focus}</span> : null}
+                      {w.why_fit ? (
+                        <span style={{ display: "block", fontSize: "0.78rem", color: "var(--muted)" }}>
+                          {w.why_fit}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {core?.central_conflict && (
               <p style={{ marginBottom: "0.5rem" }}>
                 <strong>核心矛盾：</strong>

@@ -16,9 +16,70 @@ from app.vector_store import get_vector_store
 from webnovel_model_router import ModelRouter
 from webnovel_prompts import render_template
 from webnovel_shared.constants import TaskType
+from webnovel_shared.genre_references import (
+    format_reference_works_catalog,
+    genre_reference_works,
+)
 from webnovel_shared.genres import genre_playbook
 
-LOGIC_VERSION = 2
+LOGIC_VERSION = 3
+
+
+def _strip_title(title: str) -> str:
+    t = (title or "").strip()
+    for prefix in ("《", "「"):
+        if t.startswith(prefix):
+            t = t[1:]
+    for suffix in ("》", "」"):
+        if t.endswith(suffix):
+            t = t[:-1]
+    return t.strip()
+
+
+def merge_reference_works(
+    logic: dict[str, Any],
+    catalog: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """合并 LLM 输出与类型名录，保证佳作名称可展示。"""
+    by_title: dict[str, dict[str, str]] = {}
+    for item in catalog:
+        title = _strip_title(item.get("title", ""))
+        if title:
+            by_title[title] = {
+                "title": title,
+                "focus": item.get("focus", ""),
+                "why_fit": "",
+            }
+    raw = logic.get("reference_works") or []
+    if isinstance(raw, list):
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            title = _strip_title(str(entry.get("title", "")))
+            if not title:
+                continue
+            prev = by_title.get(title, {"title": title, "focus": "", "why_fit": ""})
+            focus = str(entry.get("focus", "") or entry.get("pattern", "")).strip()
+            why = str(entry.get("why_fit", "")).strip()
+            if focus:
+                prev["focus"] = focus
+            if why:
+                prev["why_fit"] = why
+            by_title[title] = prev
+    for ins in logic.get("reference_insights") or []:
+        if not isinstance(ins, dict):
+            continue
+        from_raw = str(ins.get("from", "")).strip()
+        title = _strip_title(from_raw.replace("示例库", "").strip())
+        if not title or len(title) > 40:
+            continue
+        if title not in by_title:
+            by_title[title] = {
+                "title": title,
+                "focus": str(ins.get("pattern", ""))[:120],
+                "why_fit": str(ins.get("why_fit", ""))[:120],
+            }
+    return list(by_title.values())
 
 
 async def fetch_reference_fragments(
@@ -130,6 +191,21 @@ def format_narrative_logic_text(logic: dict[str, Any] | None) -> str:
         if items:
             lines.append(f"**{title}**：" + "；".join(str(x) for x in items))
 
+    works = logic.get("reference_works") or []
+    if works:
+        lines.append("**借鉴佳作（结构与情感逻辑）**：")
+        for w in works[:8]:
+            if isinstance(w, dict):
+                title = w.get("title", "")
+                focus = w.get("focus", "")
+                why = w.get("why_fit", "")
+                line = f"- 《{title}》"
+                if focus:
+                    line += f"：{focus}"
+                if why:
+                    line += f"（{why}）"
+                lines.append(line)
+
     insights = logic.get("reference_insights") or []
     if insights:
         lines.append("**参考借鉴**：")
@@ -138,6 +214,25 @@ def format_narrative_logic_text(logic: dict[str, Any] | None) -> str:
                 lines.append(f"- {ins.get('pattern', '')}（{ins.get('why_fit', '')}）")
 
     return "\n".join(lines) if lines else json.dumps(logic, ensure_ascii=False, indent=2)
+
+
+def extract_reference_works(logic: dict[str, Any] | None) -> list[dict[str, str]]:
+    if not logic:
+        return []
+    works = logic.get("reference_works")
+    if not isinstance(works, list):
+        return []
+    out: list[dict[str, str]] = []
+    for w in works:
+        if isinstance(w, dict) and w.get("title"):
+            out.append(
+                {
+                    "title": str(w["title"]),
+                    "focus": str(w.get("focus", "")),
+                    "why_fit": str(w.get("why_fit", "")),
+                }
+            )
+    return out
 
 
 def get_stored_logic(book: Book) -> dict[str, Any] | None:
@@ -154,6 +249,7 @@ async def study_narrative_logic(db: AsyncSession, book: Book) -> dict[str, Any]:
     settings = get_settings()
     router = ModelRouter(settings.resolved_model_config_path())
     fragments = await fetch_reference_fragments(db, book)
+    catalog = genre_reference_works(book.genre)
     prompt = render_template(
         "narrative_logic_study.j2",
         title=book.title,
@@ -161,6 +257,7 @@ async def study_narrative_logic(db: AsyncSession, book: Book) -> dict[str, Any]:
         logline=book.logline,
         target_words=book.target_words,
         genre_playbook=genre_playbook(book.genre),
+        reference_works_catalog=format_reference_works_catalog(book.genre),
         reference_fragments=fragments,
     )
     resp = await router.complete(
@@ -183,7 +280,9 @@ async def study_narrative_logic(db: AsyncSession, book: Book) -> dict[str, Any]:
         text = text.split("\n", 1)[-1]
         if text.endswith("```"):
             text = text.rsplit("```", 1)[0]
-    return json.loads(text)
+    logic = json.loads(text)
+    logic["reference_works"] = merge_reference_works(logic, catalog)
+    return logic
 
 
 async def save_narrative_logic(db: AsyncSession, book: Book, logic: dict[str, Any]) -> None:

@@ -16,13 +16,19 @@ from app.services.chapter_clear import clear_chapter_content_and_sync
 from app.services.chapter_outline_sync import sync_chapter_outline_from_content
 from app.services.peer_review import review_chapter
 from app.services.consistency import ConsistencyService
+from app.services.chapter_title import generate_chapter_title_from_content
+from app.services.chapter_stage_context import _title_style_hint
+from app.services.book_export import html_to_plain
 from app.services.generation import GenerationService
+from app.config import get_settings
+from webnovel_model_router import ModelRouter
 from app.services.memory import MemoryService
 from app.services.polish import PolishService
 from app.services.quality_evaluator import QualityEvaluator
 from webnovel_shared.schemas import (
     ChapterGenerateRequest,
     ChapterGenerateResult,
+    ChapterTitleGenerateOut,
     ChapterClearOut,
     ChapterRegenerateRequest,
     ChapterPeerReviewRequest,
@@ -141,6 +147,40 @@ async def sync_outline_from_content_endpoint(
         raise HTTPException(status_code=502, detail=f"根据正文同步大纲失败：{e}") from e
     await db.refresh(ch)
     return _chapter_out(ch)
+
+
+@router.post("/chapters/{chapter_id}/title/generate", response_model=ChapterTitleGenerateOut)
+async def generate_chapter_title_endpoint(
+    chapter_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """根据本章正文生成章标题（正文确定后使用）。"""
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    content = html_to_plain(ch.content or "")
+    if not content.strip():
+        raise HTTPException(status_code=400, detail="请先撰写或生成章节正文")
+    book_r = await db.execute(select(Book).where(Book.id == ch.book_id))
+    book = book_r.scalar_one_or_none()
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    settings = get_settings()
+    router = ModelRouter(settings.resolved_model_config_path())
+    try:
+        title = await generate_chapter_title_from_content(
+            router,
+            book,
+            content,
+            title_style_hint=_title_style_hint(book.genre or ""),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"标题生成失败：{e}") from e
+    ch.title = title
+    await db.flush()
+    await db.refresh(ch)
+    return ChapterTitleGenerateOut(title=title)
 
 
 @router.post("/chapters/{chapter_id}/consistency-check", response_model=ConsistencyReportOut)

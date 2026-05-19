@@ -29,7 +29,10 @@ from webnovel_model_router import ModelRouter
 from app.config import get_settings
 from app.models import Chapter, Character, GenerationRun
 from app.services.character_roster import ensure_story_cast
+from app.models import Book
 from app.services.chapter_outline_sync import sync_chapter_outline_from_content
+from app.services.chapter_stage_context import build_slow_chapter_context
+from app.services.chapter_title import generate_chapter_title_from_content
 from app.services.consistency import ConsistencyService
 from app.services.memory import MemoryService
 from app.vector_store import prompt_hash
@@ -38,6 +41,12 @@ CHAPTER_GENERATE_SYSTEM = (
     "你是专业网文作者，只输出合法 JSON。"
     "好文深入人心：以人物、行动、情感与代价打动读者，禁止词藻堆砌与套路泛滥。"
     "开篇须多样化，禁止「夜幕如墨」等烂俗起手，禁止与已写章节雷同的第一段。"
+)
+
+CHAPTER_SLOW_SYSTEM = (
+    "你是擅长慢节奏、细节与心理刻画的小说作者。只输出合法 JSON。"
+    "必须包含 content 与 summary，不要输出 title 或章标题。"
+    "content 内须以「【本章完】」收束。"
 )
 
 
@@ -53,24 +62,33 @@ class GenerationService:
         chapter_id: uuid.UUID,
         req: ChapterGenerateRequest,
     ) -> ChapterGenerateResult:
-        chapter, book_id, prompt, characters = await self._build_prompt(chapter_id, req)
+        chapter, book_id, prompt, characters, system, critical = await self._build_prompt(
+            chapter_id, req
+        )
         run = GenerationRun(chapter_id=chapter_id, status="running", prompt_hash=prompt_hash(prompt))
         self.db.add(run)
         await self.db.flush()
 
+        temps = [0.65, 0.45] if req.mode == "slow_paced" else [0.8, 0.5]
         last_error: Exception | None = None
-        for attempt, temp in enumerate([0.8, 0.5]):
+        for attempt, temp in enumerate(temps):
             try:
                 resp = await self.router.complete(
                     TaskType.CHAPTER_GENERATE,
                     [
-                        {"role": "system", "content": CHAPTER_GENERATE_SYSTEM},
+                        {"role": "system", "content": system},
                         {"role": "user", "content": prompt},
                     ],
                     temperature=temp,
                     response_format={"type": "json_object"},
                 )
-                result = _parse_chapter_result(resp.content, characters)
+                if req.mode == "slow_paced":
+                    result = _parse_chapter_result_slow(resp.content, characters)
+                    result = await self._attach_title_for_slow(
+                        chapter, book_id, result, critical, req
+                    )
+                else:
+                    result = _parse_chapter_result(resp.content, characters)
                 run.status = "completed"
                 run.raw_llm_json = result.model_dump()
                 run.model_id = f"{resp.provider}/{resp.model}"
@@ -99,15 +117,18 @@ class GenerationService:
         chapter_id: uuid.UUID,
         req: ChapterGenerateRequest,
     ) -> AsyncIterator[str]:
-        _chapter, _book_id, prompt, _characters = await self._build_prompt(chapter_id, req)
+        _chapter, _book_id, prompt, _characters, system, _critical = await self._build_prompt(
+            chapter_id, req
+        )
+        temp = 0.65 if req.mode == "slow_paced" else 0.8
         stream = await self.router.complete(
             TaskType.CHAPTER_GENERATE,
             [
-                {"role": "system", "content": CHAPTER_GENERATE_SYSTEM},
+                {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
             ],
             stream=True,
-            temperature=0.8,
+            temperature=temp,
         )
         async for token in stream:
             yield token
@@ -211,9 +232,52 @@ class GenerationService:
         chapter = result.scalar_one()
         await ensure_story_cast(self.db, chapter.book_id)
         characters = await self._load_characters(chapter.book_id)
-        parsed = _parse_chapter_result(raw_json, characters)
+        ctx = await self.memory.build_context(chapter.book_id, chapter_id)
+        critical = ctx.critical
+        if req.mode == "slow_paced":
+            parsed = _parse_chapter_result_slow(raw_json, characters)
+            parsed = await self._attach_title_for_slow(
+                chapter, chapter.book_id, parsed, critical, req
+            )
+        else:
+            parsed = _parse_chapter_result(raw_json, characters)
         await self._apply_generation_result(chapter, chapter.book_id, chapter_id, parsed)
         return parsed
+
+    async def _attach_title_for_slow(
+        self,
+        chapter: Chapter,
+        book_id: uuid.UUID,
+        result: ChapterGenerateResult,
+        critical: dict,
+        req: ChapterGenerateRequest,
+    ) -> ChapterGenerateResult:
+        book_r = await self.db.execute(select(Book).where(Book.id == book_id))
+        book = book_r.scalar_one_or_none()
+        if not book or not (result.content or "").strip():
+            result.title = chapter.title or f"第{chapter.order_index}章"
+            return result
+        try:
+            slow_ctx = await build_slow_chapter_context(
+                self.db,
+                chapter,
+                book,
+                critical,
+                chapter.outline_snapshot or {},
+                slow_brake=req.slow_brake,
+                temp_guidance=req.temp_guidance,
+                title_style=req.title_style,
+            )
+            result.title = await generate_chapter_title_from_content(
+                self.router,
+                book,
+                result.content,
+                title_style_hint=slow_ctx.get("title_style_hint", ""),
+            )
+        except Exception as e:
+            logger.warning("chapter title from content failed: %s", e)
+            result.title = chapter.title or f"第{chapter.order_index}章"
+        return result
 
     async def _load_characters(self, book_id: uuid.UUID) -> list[Character]:
         result = await self.db.execute(select(Character).where(Character.book_id == book_id))
@@ -276,7 +340,7 @@ class GenerationService:
         self,
         chapter_id: uuid.UUID,
         req: ChapterGenerateRequest,
-    ) -> tuple[Chapter, uuid.UUID, str, list[Character]]:
+    ) -> tuple[Chapter, uuid.UUID, str, list[Character], str, dict]:
         result = await self.db.execute(select(Chapter).where(Chapter.id == chapter_id))
         chapter = result.scalar_one()
         await ensure_story_cast(self.db, chapter.book_id)
@@ -284,35 +348,59 @@ class GenerationService:
 
         characters = await self._load_characters(chapter.book_id)
         critical = ctx.critical
-
         outline = chapter.outline_snapshot or {}
-        prompt = render_template(
-            "chapter_generate.j2",
-            world_setting=critical.get("world_setting", ""),
-            characters=characters,
-            character_roster=critical.get("character_roster", []),
-            protagonist_name=critical.get("protagonist_name", ""),
-            recent_scene_beats=critical.get("recent_scene_beats", []),
-            recent_opening_excerpts=critical.get("recent_opening_excerpts", []),
-            chapter_order_index=chapter.order_index,
-            style_constraints=json.dumps(critical.get("style_constraints", {}), ensure_ascii=False),
-            active_foreshadowing=critical.get("foreshadowings", []),
-            character_states=critical.get("character_states", []),
-            recent_summaries=ctx.short_term,
-            long_term_memories=ctx.long_term,
-            few_shot_examples=ctx.few_shot,
-            outline={
-                "title_hint": chapter.title or f"第{chapter.order_index}章",
-                "core_events": outline.get("core_events", []),
-                "shuangdian_type": outline.get("shuangdian_type", ""),
-                "emotion_curve": outline.get("emotion_curve", []),
-            },
-            word_count_min=req.word_count_min,
-            word_count_max=req.word_count_max,
-            temp_guidance=req.temp_guidance,
-            resolve_foreshadowing_ids=[str(i) for i in req.resolve_foreshadowing_ids],
-        )
-        return chapter, chapter.book_id, prompt, list(characters)
+
+        if req.mode == "slow_paced":
+            book_r = await self.db.execute(select(Book).where(Book.id == chapter.book_id))
+            book = book_r.scalar_one()
+            slow_ctx = await build_slow_chapter_context(
+                self.db,
+                chapter,
+                book,
+                critical,
+                outline,
+                slow_brake=req.slow_brake,
+                temp_guidance=req.temp_guidance,
+                title_style=req.title_style,
+            )
+            prompt = render_template(
+                "chapter_generate_slow.j2",
+                **slow_ctx,
+                word_count_min=req.word_count_min,
+                word_count_max=req.word_count_max,
+            )
+            system = CHAPTER_SLOW_SYSTEM
+        else:
+            prompt = render_template(
+                "chapter_generate.j2",
+                world_setting=critical.get("world_setting", ""),
+                characters=characters,
+                character_roster=critical.get("character_roster", []),
+                protagonist_name=critical.get("protagonist_name", ""),
+                recent_scene_beats=critical.get("recent_scene_beats", []),
+                recent_opening_excerpts=critical.get("recent_opening_excerpts", []),
+                chapter_order_index=chapter.order_index,
+                style_constraints=json.dumps(
+                    critical.get("style_constraints", {}), ensure_ascii=False
+                ),
+                active_foreshadowing=critical.get("foreshadowings", []),
+                character_states=critical.get("character_states", []),
+                recent_summaries=ctx.short_term,
+                long_term_memories=ctx.long_term,
+                few_shot_examples=ctx.few_shot,
+                outline={
+                    "title_hint": chapter.title or f"第{chapter.order_index}章",
+                    "core_events": outline.get("core_events", []),
+                    "shuangdian_type": outline.get("shuangdian_type", ""),
+                    "emotion_curve": outline.get("emotion_curve", []),
+                },
+                word_count_min=req.word_count_min,
+                word_count_max=req.word_count_max,
+                temp_guidance=req.temp_guidance,
+                resolve_foreshadowing_ids=[str(i) for i in req.resolve_foreshadowing_ids],
+            )
+            system = CHAPTER_GENERATE_SYSTEM
+        return chapter, chapter.book_id, prompt, list(characters), system, critical
 
     async def _build_regenerate_prompt(
         self,
@@ -462,4 +550,38 @@ def _parse_chapter_result(content: str, characters: list[Character] | None = Non
     data = _parse_json(content)
     data = _normalize_chapter_data(data, chars)
     data = _drop_invalid_character_updates(data, valid_ids)
+    return ChapterGenerateResult.model_validate(data)
+
+
+def _parse_chapter_result_slow(
+    content: str, characters: list[Character] | None = None
+) -> ChapterGenerateResult:
+    chars = characters or []
+    lookup = _character_id_lookup(chars)
+    valid_ids = set(lookup.values())
+    try:
+        data = _parse_json(content)
+    except ValueError:
+        raw = _strip_json_fence(content)
+        if "【本章完】" in raw:
+            raw = raw.split("【本章完】")[0].strip()
+        data = {
+            "content": raw,
+            "summary": "",
+            "new_foreshadowing": [],
+            "resolved_foreshadowing_ids": [],
+            "character_state_updates": [],
+            "emotion_curve_actual": [],
+        }
+    text = str(data.get("content") or "")
+    if "【本章完】" in text:
+        text = text.split("【本章完】")[0].strip()
+    data["content"] = text
+    data.pop("title", None)
+    data.setdefault("title", "")
+    data.setdefault("summary", "")
+    data = _normalize_chapter_data(data, chars)
+    data = _drop_invalid_character_updates(data, valid_ids)
+    if not (data.get("content") or "").strip():
+        raise ValueError("模型未返回章节正文")
     return ChapterGenerateResult.model_validate(data)

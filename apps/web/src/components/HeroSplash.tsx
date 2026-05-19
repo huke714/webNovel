@@ -16,7 +16,7 @@ const PARTICLES = Array.from({ length: 32 }, (_, i) => ({
 const WATERMARKS = ["线", "岔", "未", "知", "笔", "章"];
 
 const FEATURES = [
-  { title: "分卷大纲", desc: "按卷规划章节，支持手动编排与分阶段生成" },
+  { title: "章节目录", desc: "AI 按世界观拆分阶段生成，支持手动编排与修订" },
   { title: "章节写作", desc: "结构化正文生成，自动衔接前文与设定" },
   { title: "世界观", desc: "因果与世界规则贯穿全书，减少设定冲突" },
   { title: "伏笔追踪", desc: "埋设与回收一目了然，长线剧情不易穿帮" },

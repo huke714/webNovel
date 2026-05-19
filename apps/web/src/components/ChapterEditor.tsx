@@ -76,6 +76,8 @@ export function ChapterEditor({
   onRelatedDataChanged,
 }: Props) {
   const [guidance, setGuidance] = useState("");
+  const [slowBrake, setSlowBrake] = useState(false);
+  const [titleGenBusy, setTitleGenBusy] = useState(false);
   const [regenerateFeedback, setRegenerateFeedback] = useState("");
   const [generating, setGenerating] = useState(false);
   const [generatingAction, setGeneratingAction] = useState<"create" | "regenerate">("create");
@@ -359,14 +361,46 @@ export function ChapterEditor({
     },
   });
 
+  const chapterGenerateBody = () => ({
+    mode: "slow_paced",
+    temp_guidance: guidance,
+    slow_brake: slowBrake,
+    word_count_min: 1500,
+    word_count_max: 2000,
+  });
+
   const generate = () => {
     const targetId = chapterRef.current.id;
-    beginStreamingGeneration("create", "AI 正在写入正文，可随时中止…");
+    const loading = slowBrake
+      ? "AI 正在按减速模式写正文（完成后自动生成标题）…"
+      : "AI 正在写正文（慢节奏，完成后自动生成标题）…";
+    beginStreamingGeneration("create", loading);
     abortStreamRef.current = streamChapterGenerate(
       targetId,
-      { temp_guidance: guidance, word_count_min: 2500, word_count_max: 4000 },
+      chapterGenerateBody(),
       streamHandlers(targetId, generateSync)
     );
+  };
+
+  const generateTitleFromContent = async () => {
+    const text = editor?.getText() || chapter.content || "";
+    if (!text.trim()) {
+      feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
+      return;
+    }
+    setTitleGenBusy(true);
+    await feedback.run(
+      "正在根据正文生成章标题…",
+      async () => {
+        const res = await api.post<{ title: string }>(
+          `/chapters/${chapter.id}/title/generate`
+        );
+        const updated = await reloadChapter(chapter.id);
+        applyChapter({ ...updated, title: res.title }, updated.content);
+        return `章标题已定为：${res.title}`;
+      }
+    );
+    setTitleGenBusy(false);
   };
 
   const regenerate = (mode: "revise" | "regenerate") => {
@@ -409,7 +443,12 @@ export function ChapterEditor({
     isStreamingRef.current = true;
     editor?.setEditable(false);
     editor?.commands.setContent("<p></p>", false);
-    feedback.setStatus({ phase: "loading", message: "AI 正在生成本章，可随时中止…" });
+    feedback.setStatus({
+      phase: "loading",
+      message: slowBrake
+        ? "AI 正在按减速模式写本章正文（完成后自动生成标题）…"
+        : "AI 正在写本章正文（慢节奏，完成后自动生成标题）…",
+    });
 
     const controller = new AbortController();
     syncAbortRef.current = controller;
@@ -419,13 +458,11 @@ export function ChapterEditor({
     };
 
     try {
-      const result = await api.post<GenerateResult>(
+        const result = await api.post<GenerateResult>(
         `/chapters/${targetId}/generate`,
         {
-          temp_guidance: guidance,
+          ...chapterGenerateBody(),
           stream: false,
-          word_count_min: 2500,
-          word_count_max: 4000,
         },
         { signal: controller.signal }
       );
@@ -658,6 +695,7 @@ export function ChapterEditor({
     polishBusy ||
     qualityBusy ||
     outlineSyncBusy ||
+    titleGenBusy ||
     exportBusy !== null ||
     clearBusy ||
     peerReviewBusy;
@@ -675,7 +713,10 @@ export function ChapterEditor({
       <div style={{ display: "grid", gridTemplateColumns: "220px 1fr 280px", gap: "1rem", minHeight: "80vh" }}>
       <aside className="card chapter-sidebar" style={{ fontSize: "0.85rem" }}>
         <ChapterPriorRecap chapters={chapters} current={chapter} />
-        <h3 className="chapter-outline-heading">本章大纲</h3>
+        <h3 className="chapter-outline-heading">本章参考（可选）</h3>
+        <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginBottom: "0.35rem" }}>
+          写作以慢节奏正文为准；定稿后可「根据正文同步大纲」。
+        </p>
         <p><strong>爽点</strong> {outline.shuangdian_type || "—"}</p>
         <p style={{ marginTop: "0.5rem" }}><strong>情绪</strong> {(outline.emotion_curve || []).join(" → ")}</p>
         <ul style={{ marginTop: "0.5rem", paddingLeft: "1rem" }}>
@@ -708,17 +749,48 @@ export function ChapterEditor({
       <section>
         <div className="card" style={{ marginBottom: "0.75rem", padding: "0.75rem", borderColor: "var(--accent-dim)" }}>
           <div style={{ fontSize: "0.8rem", color: "var(--accent)", marginBottom: "0.5rem", fontWeight: 600 }}>
-            AI 章节生成
+            逐章写作（先正文 · 后标题）
           </div>
+          <p style={{ fontSize: "0.72rem", color: "var(--muted)", margin: "0 0 0.5rem" }}>
+            慢节奏约 1500–2000 字，衔接上一章与当前阶段；完成后自动拟定章标题。
+          </p>
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.35rem",
+              fontSize: "0.78rem",
+              marginBottom: "0.5rem",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={slowBrake}
+              onChange={(e) => setSlowBrake(e.target.checked)}
+              disabled={streamActive}
+            />
+            减速模式（几乎不推进剧情）
+          </label>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <input
               style={{ flex: 1, minWidth: 200 }}
-              placeholder="临时指引（如：重点刻画女主内心）"
+              placeholder="本章指引（如：雨中躲庙、只写找食物）"
               value={guidance}
               onChange={(e) => setGuidance(e.target.value)}
             />
-            <BusyButton type="button" className="btn btn-primary" onClick={generate} disabled={streamActive || sideBusy} busy={generating && generatingAction === "create"} busyLabel="生成中…">
-              ✦ AI 生成本章
+            <BusyButton type="button" className="btn btn-primary" onClick={generate} disabled={streamActive || sideBusy} busy={generating && generatingAction === "create"} busyLabel="写作中…">
+              ✦ AI 写本章正文
+            </BusyButton>
+            <BusyButton
+              type="button"
+              className="btn btn-ghost"
+              disabled={streamActive || sideBusy || !hasChapterContent}
+              busy={titleGenBusy}
+              busyLabel="生成中…"
+              onClick={() => void generateTitleFromContent()}
+            >
+              根据正文定标题
             </BusyButton>
             {generating && (
               <button type="button" className="btn btn-ghost" style={{ color: "var(--danger)" }} onClick={abortGenerate}>

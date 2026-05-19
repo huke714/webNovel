@@ -39,6 +39,7 @@ from app.services.title_suggest import suggest_titles
 from app.services.outline_manage import purge_book_for_delete
 from app.services.narrative_logic import (
     ensure_narrative_logic,
+    extract_reference_works,
     format_narrative_logic_text,
     get_stored_logic,
     study_narrative_logic,
@@ -272,10 +273,12 @@ async def get_narrative_logic(
     book = await _get_book(db, book_id, user.id)
     logic = get_stored_logic(book)
     meta = book.metadata_ or {}
+    logic_dict = logic or {}
     return NarrativeLogicOut(
         studied=logic is not None,
         studied_at=meta.get("narrative_logic_studied_at"),
-        logic=logic or {},
+        logic=logic_dict,
+        reference_works=extract_reference_works(logic_dict),
     )
 
 
@@ -300,6 +303,7 @@ async def study_narrative_logic_endpoint(
         studied=True,
         studied_at=meta.get("narrative_logic_studied_at"),
         logic=logic,
+        reference_works=extract_reference_works(logic),
     )
 
 

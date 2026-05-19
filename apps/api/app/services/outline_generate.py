@@ -31,10 +31,7 @@ from app.services.outline_arc_plan import (
     build_stage_user_feedback,
     sanitize_extra_feedback_for_stage,
     expand_arcs_to_target,
-    infer_chapter_count_from_arcs,
     normalize_arcs_for_generation,
-    parse_chapter_arcs,
-    strip_arc_lines,
     sum_normalized_arc_chapters,
 )
 from webnovel_model_router import ModelRouter
@@ -45,10 +42,10 @@ logger = logging.getLogger(__name__)
 
 MIN_CHAPTER_COUNT = 5
 MAX_CHAPTER_COUNT = 300
-SUPPLEMENT_BATCH_SIZE = 30
+SUPPLEMENT_BATCH_SIZE = 15
 MAX_SUPPLEMENT_ROUNDS = 30
 ARC_BATCH_MAX_ROUNDS = 80
-ARC_WHOLE_MAX = 45
+ARC_WHOLE_MAX = 20
 TAIL_REVISE_BATCH_SIZE = 10
 OUTLINE_LLM_MAX_TOKENS = 16384
 
@@ -248,15 +245,15 @@ def _summarize_planned_chapters(
 ) -> str:
     if not chapters:
         return "（尚无章节）"
-    effective_tail = min(tail, 6) if isolated else tail
+    effective_tail = min(tail, 10) if isolated else tail
     lines: list[str] = []
     start = max(0, len(chapters) - effective_tail)
     for order, ch in enumerate(chapters[start:], start + start + 1):
         events = ch.get("core_events") or []
         if isolated:
-            ev = "；".join(str(e) for e in events[:2]) if events else "（待展开）"
-            if len(ev) > 120:
-                ev = ev[:119] + "…"
+            ev = "；".join(str(e) for e in events[:3]) if events else "（待展开）"
+            if len(ev) > 200:
+                ev = ev[:199] + "…"
         else:
             ev = "；".join(str(e) for e in events[:3]) if events else "（待展开）"
         title = ch.get("title") or f"第{order}章"
@@ -373,14 +370,16 @@ async def _generate_supplemental_chapters(
     count: int,
     protagonist: str,
     logic_text: str,
+    character_roster: list[dict] | None = None,
     arc: ChapterArc | None = None,
     user_feedback: str = "",
     isolate_stage_context: bool = False,
     stage_isolation_block: str = "",
+    next_arc: ChapterArc | None = None,
 ) -> list[dict]:
     end_index = start_index + count - 1
     arc_stage_directive = (
-        build_arc_stage_directive(arc, start_index, end_index) if arc else ""
+        build_arc_stage_directive(arc, start_index, end_index, next_arc=next_arc) if arc else ""
     )
     isolated = isolate_stage_context and arc is not None
     logline = (
@@ -403,6 +402,7 @@ async def _generate_supplemental_chapters(
         end_index=end_index,
         chapter_count=count,
         protagonist_name=protagonist,
+        character_roster=character_roster or [],
         narrative_logic_text=narrative,
         arc_stage_directive=arc_stage_directive,
         arc_theme=arc.theme if arc else "",
@@ -1048,9 +1048,11 @@ async def generate_arc_chapter_defs(
     existing: list[dict],
     protagonist: str,
     logic_text: str,
+    character_roster: list[dict] | None = None,
     user_feedback: str = "",
     isolate_stage_context: bool = True,
     stage_isolation_block: str = "",
+    next_arc: ChapterArc | None = None,
 ) -> list[dict]:
     """为单个分阶段规划生成该阶段全部章节大纲定义。"""
     need = arc.chapter_count
@@ -1070,10 +1072,12 @@ async def generate_arc_chapter_defs(
             count=batch_size,
             protagonist=protagonist,
             logic_text=logic_text,
+            character_roster=character_roster,
             arc=arc,
             user_feedback=user_feedback,
             isolate_stage_context=isolate_stage_context,
             stage_isolation_block=stage_isolation_block,
+            next_arc=next_arc,
         )
         if not extra:
             rounds += 1
@@ -1083,7 +1087,7 @@ async def generate_arc_chapter_defs(
     if len(arc_defs) < need:
         raise ValueError(
             f"阶段「{arc.theme}」（第 {arc.start}–{arc.end} 章）仅生成 {len(arc_defs)}/{need} 章，"
-            "请简化该阶段描述或稍后重试。"
+            "请重新拆分阶段或稍后重试。"
         )
     return arc_defs[:need]
 
@@ -1103,6 +1107,7 @@ async def _generate_outline_by_arcs(
     chapter_defs: list[dict] = []
     for arc in normalized:
         prior = [a for a in normalized if a.end < arc.start]
+        next_arc = next((a for a in normalized if a.start > arc.end), None)
         extra = sanitize_extra_feedback_for_stage(user_feedback, arc, normalized)
         arc_defs = await generate_arc_chapter_defs(
             router,
@@ -1113,7 +1118,10 @@ async def _generate_outline_by_arcs(
             logic_text=logic_text,
             user_feedback=build_stage_user_feedback(arc, extra),
             isolate_stage_context=True,
-            stage_isolation_block=build_stage_isolation_block(arc, prior_arcs=prior),
+            stage_isolation_block=build_stage_isolation_block(
+                arc, prior_arcs=prior, next_arc=next_arc
+            ),
+            next_arc=next_arc,
         )
         chapter_defs.extend(arc_defs)
     if len(chapter_defs) < chapter_count:
@@ -1167,25 +1175,14 @@ async def generate_outline_for_book(
     chapter_count: int | None = None,
     user_feedback: str = "",
 ) -> int:
-    raw_feedback = (user_feedback or "").strip()
-    parsed_arcs = parse_chapter_arcs(raw_feedback)
-    feedback = strip_arc_lines(raw_feedback)
-
-    inferred = infer_chapter_count_from_arcs(parsed_arcs)
-    effective_count = chapter_count if chapter_count is not None else inferred
+    feedback = (user_feedback or "").strip()
+    effective_count = chapter_count
     if effective_count is not None:
         if effective_count < MIN_CHAPTER_COUNT or effective_count > MAX_CHAPTER_COUNT:
             raise ValueError(
                 f"chapter_count 须在 {MIN_CHAPTER_COUNT}–{MAX_CHAPTER_COUNT} 之间"
             )
-    if parsed_arcs and effective_count is None:
-        raise ValueError("已识别分阶段规划，请填写目标章节数（建议与最后阶段末章一致，如 300）")
-    if parsed_arcs and effective_count is not None and inferred is not None:
-        if effective_count < inferred:
-            raise ValueError(
-                f"目标章节数（{effective_count}）小于分阶段规划末章（{inferred}），请将目标章节数设为 {inferred} 或以上"
-            )
-    plan_arcs = expand_arcs_to_target(parsed_arcs, effective_count) if parsed_arcs and effective_count else []
+    plan_arcs: list[ChapterArc] = []
 
     book_r = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user_id))
     book = book_r.scalar_one_or_none()
@@ -1226,7 +1223,7 @@ async def generate_outline_for_book(
             chapter_count=effective_count,
             protagonist=protagonist,
             logic_text=logic_text,
-            user_feedback=feedback or raw_feedback,
+            user_feedback=feedback,
         )
         foreshadowing_defs = await _generate_foreshadowings_for_plan(
             router,
@@ -1245,7 +1242,7 @@ async def generate_outline_for_book(
             logic_text,
             written_digest,
             user_feedback=feedback,
-            arcs=parsed_arcs or None,
+            arcs=None,
         )
         data = await _call_outline_llm(router, prompt)
         chapter_defs = _flatten_chapters(data)
@@ -1260,7 +1257,7 @@ async def generate_outline_for_book(
                 protagonist=protagonist,
                 logic_text=logic_text,
                 arcs=plan_arcs or None,
-                user_feedback=feedback or raw_feedback,
+                user_feedback=feedback,
             )
 
     if effective_count is not None and len(chapter_defs) != effective_count:
@@ -1274,8 +1271,8 @@ async def generate_outline_for_book(
         meta["target_chapter_count"] = effective_count
         if plan_arcs:
             meta["chapter_arcs"] = arcs_to_metadata(plan_arcs)
-        if raw_feedback:
-            meta["last_outline_user_feedback"] = raw_feedback[:2000]
+        if feedback:
+            meta["last_outline_user_feedback"] = feedback[:2000]
         book.metadata_ = meta
 
     order = await _persist_chapter_defs(
