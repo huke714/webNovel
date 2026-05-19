@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { api } from "@/lib/api";
 import { BusyButton } from "@/components/ActionStatus";
 
@@ -53,6 +54,8 @@ export function OutlinePlanPanel({
   onAfterAction,
   hasArcLines,
 }: Props) {
+  const [preservePriorChapters, setPreservePriorChapters] = useState(true);
+
   const buildPlan = () =>
     runBtn(
       "outline-plan-build",
@@ -71,9 +74,34 @@ export function OutlinePlanPanel({
 
   const generateStep = (stepIndex: number, step: OutlinePlanStep) => {
     const regen = step.status === "done";
-    const msg = regen
-      ? `将重新生成阶段 ${stepIndex}（第 ${step.start}–${step.end} 章），本阶段之后的大纲会被清除。继续？`
-      : `将生成阶段 ${stepIndex}：第 ${step.start}–${step.end} 章（${step.theme}）。${stepIndex === 1 ? "首次生成会清空现有大纲。" : ""} 继续？`;
+    const priorEnd = step.start - 1;
+    const hasPrior = priorEnd > 0;
+    const laterSteps = plan?.steps.filter((s) => s.start > step.end) ?? [];
+    const hasLater = laterSteps.some((s) => s.status === "done");
+
+    let msg: string;
+    if (preservePriorChapters) {
+      msg = regen
+        ? `将重新生成阶段 ${stepIndex}（第 ${step.start}–${step.end} 章）。`
+        : `将生成阶段 ${stepIndex}：第 ${step.start}–${step.end} 章（${step.theme}）。`;
+      if (hasPrior) {
+        msg += `\n\n将保留前序第 1–${priorEnd} 章大纲与正文。`;
+      }
+      if (hasLater) {
+        msg += `\n已生成的后续阶段（第 ${step.end + 1} 章起）也将保留。`;
+      }
+      msg += "\n\n仅替换本阶段范围内的章节目录。继续？";
+    } else {
+      msg = regen
+        ? `将重新生成阶段 ${stepIndex}（第 ${step.start}–${step.end} 章），并删除第 ${step.start} 章至全书末尾的全部大纲。`
+        : `将生成阶段 ${stepIndex}：第 ${step.start}–${step.end} 章。`;
+      if (stepIndex === 1) {
+        msg += "\n阶段 1 未勾选保留时将清空全书现有大纲。";
+      } else if (hasPrior) {
+        msg += `\n前序第 1–${priorEnd} 章仍会保留。`;
+      }
+      msg += "\n\n继续？";
+    }
     if (!confirm(msg)) return;
     void runBtn(
       `outline-plan-step-${stepIndex}`,
@@ -84,7 +112,9 @@ export function OutlinePlanPanel({
           all_steps_done: boolean;
           foreshadowings_count: number;
           plan: OutlinePlan | null;
-        }>(`/books/${bookId}/outline/plan/steps/${stepIndex}/generate`);
+        }>(`/books/${bookId}/outline/plan/steps/${stepIndex}/generate`, {
+          preserve_prior_chapters: preservePriorChapters,
+        });
         if (res.plan) onPlanChange(res.plan);
         await onAfterAction();
         let text = res.message;
@@ -149,7 +179,31 @@ export function OutlinePlanPanel({
       </div>
 
       {plan ? (
-        <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+        <>
+          <label
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: "0.45rem",
+              marginBottom: "0.75rem",
+              fontSize: "0.78rem",
+              color: "var(--muted)",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={preservePriorChapters}
+              onChange={(e) => setPreservePriorChapters(e.target.checked)}
+              disabled={disabled}
+              style={{ marginTop: "0.15rem" }}
+            />
+            <span>
+              <strong style={{ color: "var(--text)" }}>保留本阶段前序章节</strong>
+              （仅替换当前阶段第 N–M 章目录；保留更早章节，且默认保留后续已生成阶段）
+            </span>
+          </label>
+          <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "0.5rem" }}>
           {plan.steps.map((step) => {
             const done = step.status === "done";
             const busy = activeBtn === `outline-plan-step-${step.index}`;
@@ -187,7 +241,10 @@ export function OutlinePlanPanel({
                   </strong>
                   <span style={{ color: "var(--muted)", marginLeft: "0.35rem" }}>({step.chapter_count} 章)</span>
                   <span style={{ display: "block", fontSize: "0.78rem", color: "var(--muted)", marginTop: "0.15rem" }}>
-                    {step.theme}
+                    梗概：{step.theme}
+                  </span>
+                  <span style={{ display: "block", fontSize: "0.72rem", color: "var(--muted)", marginTop: "0.1rem" }}>
+                    生成时启用局部隔离：仅按本阶段梗概展开，不提前写入后续阶段剧情
                   </span>
                 </span>
                 <span
@@ -217,7 +274,8 @@ export function OutlinePlanPanel({
               </li>
             );
           })}
-        </ol>
+          </ol>
+        </>
       ) : (
         <p style={{ fontSize: "0.75rem", color: "var(--muted)", margin: 0 }}>
           已检测到分阶段规划格式。点击「解析生成计划」后，再逐阶段点击「生成本阶段」，无需一次性生成全书。

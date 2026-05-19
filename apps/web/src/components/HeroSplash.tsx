@@ -1,0 +1,219 @@
+"use client";
+
+import type { CSSProperties } from "react";
+import Link from "next/link";
+
+const THEME_CHARS = ["读", "不", "如", "写"];
+
+const PARTICLES = Array.from({ length: 32 }, (_, i) => ({
+  left: `${(i * 37 + 11) % 94 + 3}%`,
+  top: `${(i * 53 + 19) % 88 + 6}%`,
+  delay: `${(i % 10) * 0.35}s`,
+  dur: `${3.5 + (i % 6) * 0.8}s`,
+  size: 1.5 + (i % 5) * 0.5,
+}));
+
+const WATERMARKS = ["线", "岔", "未", "知", "笔", "章"];
+
+const FEATURES = [
+  { title: "分卷大纲", desc: "按卷规划章节，支持手动编排与分阶段生成" },
+  { title: "章节写作", desc: "结构化正文生成，自动衔接前文与设定" },
+  { title: "世界观", desc: "因果与世界规则贯穿全书，减少设定冲突" },
+  { title: "伏笔追踪", desc: "埋设与回收一目了然，长线剧情不易穿帮" },
+  { title: "多 AI 协作", desc: "主笔与评审分工，生成结果可把关润色" },
+  { title: "世界线修正", desc: "保留已写正文，智能修订后续大纲走向" },
+];
+
+const CHAR_DRIFT = [
+  { rot: -4, y: 0 },
+  { rot: 3, y: -6 },
+  { rot: -2, y: 4 },
+  { rot: 5, y: -3 },
+];
+
+function WorldlinesSvg() {
+  return (
+    <svg className="hero-splash-worldlines" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden>
+      <defs>
+        <linearGradient id="wl-gold" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="rgba(201,162,39,0)" />
+          <stop offset="40%" stopColor="rgba(201,162,39,0.35)" />
+          <stop offset="100%" stopColor="rgba(201,162,39,0)" />
+        </linearGradient>
+        <linearGradient id="wl-violet" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="rgba(140,90,220,0)" />
+          <stop offset="50%" stopColor="rgba(140,90,220,0.25)" />
+          <stop offset="100%" stopColor="rgba(140,90,220,0)" />
+        </linearGradient>
+      </defs>
+      <path
+        className="hero-splash-wl hero-splash-wl--1"
+        d="M-40,420 C180,280 320,520 520,380 S880,180 1240,320"
+        fill="none"
+        stroke="url(#wl-gold)"
+        strokeWidth="1.2"
+      />
+      <path
+        className="hero-splash-wl hero-splash-wl--2"
+        d="M-60,520 C200,620 380,340 600,480 S920,640 1260,440"
+        fill="none"
+        stroke="url(#wl-violet)"
+        strokeWidth="1"
+      />
+      <path
+        className="hero-splash-wl hero-splash-wl--3"
+        d="M80,120 C280,200 420,60 640,140 S980,40 1180,160"
+        fill="none"
+        stroke="rgba(255,200,120,0.2)"
+        strokeWidth="0.8"
+        strokeDasharray="4 12"
+      />
+      <path
+        className="hero-splash-wl hero-splash-wl--4"
+        d="M200,680 C400,560 560,720 760,600 S1000,500 1150,640"
+        fill="none"
+        stroke="rgba(201,162,39,0.15)"
+        strokeWidth="0.6"
+      />
+      <circle className="hero-splash-node hero-splash-node--a" cx="520" cy="380" r="4" />
+      <circle className="hero-splash-node hero-splash-node--b" cx="600" cy="480" r="3" />
+      <circle className="hero-splash-node hero-splash-node--c" cx="640" cy="140" r="3.5" />
+    </svg>
+  );
+}
+
+type Props = {
+  mode?: "landing" | "loading";
+  loadingHint?: string;
+};
+
+export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界线…" }: Props) {
+  const isLanding = mode === "landing";
+
+  return (
+    <div
+      className={`hero-splash${isLanding ? " hero-splash--landing" : " hero-splash--loading"}`}
+      aria-busy={!isLanding}
+      aria-label={isLanding ? "首页" : "页面加载中"}
+    >
+      <div className="hero-splash-bg" aria-hidden>
+        <WorldlinesSvg />
+        <div className="hero-splash-aurora" />
+        <div className="hero-splash-orb hero-splash-orb--a" />
+        <div className="hero-splash-orb hero-splash-orb--b" />
+        <div className="hero-splash-orb hero-splash-orb--c" />
+        <div className="hero-splash-beam" />
+        <div className="hero-splash-watermarks">
+          {WATERMARKS.map((ch, i) => (
+            <span key={ch} className="hero-splash-watermark" style={{ "--wm-i": i } as CSSProperties}>
+              {ch}
+            </span>
+          ))}
+        </div>
+        <div className="hero-splash-particles">
+          {PARTICLES.map((p) => (
+            <span
+              key={p.left + p.top}
+              className="hero-splash-particle"
+              style={
+                {
+                  left: p.left,
+                  top: p.top,
+                  width: p.size,
+                  height: p.size,
+                  animationDelay: p.delay,
+                  animationDuration: p.dur,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
+        <div className="hero-splash-ink" />
+        <div className="hero-splash-vignette" />
+      </div>
+
+      <div className="hero-splash-content">
+        <p className="hero-splash-brand">世界线编辑器</p>
+
+        <h1 className="hero-splash-title" aria-label="读不如写，动笔的你就是下一个江南">
+          <span className="hero-splash-mega" aria-hidden>
+            {THEME_CHARS.map((ch, i) => (
+              <span
+                key={ch}
+                className="hero-splash-char"
+                style={
+                  {
+                    animationDelay: `${0.15 + i * 0.12}s`,
+                    "--char-rot": `${CHAR_DRIFT[i].rot}deg`,
+                    "--char-y": `${CHAR_DRIFT[i].y}px`,
+                  } as CSSProperties
+                }
+              >
+                {ch}
+              </span>
+            ))}
+          </span>
+          <span className="hero-splash-line hero-splash-line--2">
+            <span className="hero-splash-line-prefix">动笔的你就是下一个</span>
+            <span className="hero-splash-name-wrap">
+              <em className="hero-splash-name">江南</em>
+              <span className="hero-splash-name-halo" aria-hidden />
+            </span>
+            <span className="hero-splash-exclaim">！</span>
+          </span>
+        </h1>
+
+        {isLanding ? (
+          <>
+            <p className="hero-splash-sub">
+              每一次落笔，都是一条尚未被写定的分叉。
+              <br />
+              <span className="hero-splash-sub-accent">在无限可能里，编织属于你的故事线</span>
+            </p>
+            <div className="hero-splash-actions">
+              <Link href="/dashboard" className="btn btn-primary hero-splash-cta hero-splash-cta--primary">
+                <span className="hero-splash-cta-shine" aria-hidden />
+                进入工作台
+                <span className="hero-splash-cta-arrow" aria-hidden>
+                  →
+                </span>
+              </Link>
+              <Link href="/settings/ai" className="btn btn-ghost hero-splash-cta">
+                配置 AI 模型
+              </Link>
+            </div>
+            <section className="hero-splash-features" aria-label="编辑器特点">
+              <p className="hero-splash-features-label">你能在这里</p>
+              <ul className="hero-splash-features-grid">
+                {FEATURES.map((f, i) => (
+                  <li
+                    key={f.title}
+                    className="hero-splash-feature"
+                    style={{ animationDelay: `${0.85 + i * 0.07}s` }}
+                  >
+                    <span className="hero-splash-feature-title">{f.title}</span>
+                    <span className="hero-splash-feature-desc">{f.desc}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </>
+        ) : (
+          <div className="hero-splash-loader-wrap">
+            <div className="hero-splash-loader-track" role="progressbar" aria-valuetext={loadingHint}>
+              <span className="hero-splash-loader-bar" />
+            </div>
+            <div className="hero-splash-loader-dots">
+              <span />
+              <span />
+              <span />
+            </div>
+            <p className="hero-splash-loading-text">{loadingHint}</p>
+          </div>
+        )}
+      </div>
+
+      {isLanding ? <footer className="hero-splash-footer">写作没有标准答案，只有下一条世界线</footer> : null}
+    </div>
+  );
+}

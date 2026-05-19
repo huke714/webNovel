@@ -9,7 +9,12 @@ from app.auth import get_current_user
 from app.database import get_db
 from app.models import Book, Chapter, User
 from app.services.outline_generate import generate_outline_for_book, revise_outline_for_book
-from app.services.outline_manage import clear_outline, create_starter_chapter
+from app.services.outline_manage import (
+    add_manual_chapter,
+    clear_outline,
+    create_starter_chapter,
+    delete_chapter_and_renumber,
+)
 from app.services.outline_plan import (
     create_outline_plan,
     generate_outline_plan_step,
@@ -30,6 +35,21 @@ class ReorderItem(BaseModel):
 
 class ReorderRequest(BaseModel):
     chapters: list[ReorderItem]
+
+
+class ManualChapterCreate(BaseModel):
+    title: str = Field("新章节", max_length=200)
+    insert_after: int | None = Field(
+        None,
+        ge=0,
+        description="插入到第 N 章之后；0 表示插到全书最前；不传则追加到末尾",
+    )
+
+
+class ManualChapterOut(BaseModel):
+    chapter_id: uuid.UUID
+    order_index: int
+    title: str
 
 
 class OutlineGenerateRequest(BaseModel):
@@ -110,12 +130,23 @@ class OutlinePlanOut(BaseModel):
     updated_at: str | None = None
 
 
+class OutlinePlanStepGenerateRequest(BaseModel):
+    preserve_prior_chapters: bool = Field(
+        True,
+        description="为 true 时仅替换本阶段章节，保留第 1 章至本阶段起点前一章；"
+        "为 false 时从本阶段起点起清空至全书末尾（阶段 1 且首次生成时可清空全书）",
+    )
+
+
 class OutlinePlanStepGenerateOut(BaseModel):
     message: str
     step_index: int
     start: int
     end: int
     generated_count: int
+    removed_in_stage: int = 0
+    preserved_prior_count: int = 0
+    preserve_prior_chapters: bool = True
     book_chapter_count: int
     target_chapter_count: int | None = None
     all_steps_done: bool = False
@@ -214,6 +245,7 @@ async def build_outline_plan(
 async def generate_outline_plan_step_endpoint(
     book_id: uuid.UUID,
     step_index: int,
+    body: OutlinePlanStepGenerateRequest = Body(default_factory=OutlinePlanStepGenerateRequest),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -222,7 +254,13 @@ async def generate_outline_plan_step_endpoint(
     if step_index < 1 or step_index > 50:
         raise HTTPException(status_code=400, detail="阶段序号无效")
     try:
-        result = await generate_outline_plan_step(db, book_id, user.id, step_index)
+        result = await generate_outline_plan_step(
+            db,
+            book_id,
+            user.id,
+            step_index,
+            preserve_prior_chapters=body.preserve_prior_chapters,
+        )
     except ValueError as e:
         msg = str(e)
         if "not found" in msg.lower():
@@ -237,6 +275,9 @@ async def generate_outline_plan_step_endpoint(
         start=result["start"],
         end=result["end"],
         generated_count=result["generated_count"],
+        removed_in_stage=result.get("removed_in_stage", 0),
+        preserved_prior_count=result.get("preserved_prior_count", 0),
+        preserve_prior_chapters=result.get("preserve_prior_chapters", True),
         book_chapter_count=result["book_chapter_count"],
         target_chapter_count=result.get("target_chapter_count"),
         all_steps_done=result.get("all_steps_done", False),
@@ -375,6 +416,46 @@ async def regenerate_outline(
         user,
         db,
     )
+
+
+@router.post("/chapters", response_model=ManualChapterOut)
+async def add_outline_chapter(
+    book_id: uuid.UUID,
+    body: ManualChapterCreate = Body(default_factory=ManualChapterCreate),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """手动在大纲目录中新增一章。"""
+    await _assert_book(db, book_id, user.id)
+    try:
+        ch = await add_manual_chapter(
+            db,
+            book_id,
+            title=body.title,
+            insert_after=body.insert_after,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return ManualChapterOut(chapter_id=ch.id, order_index=ch.order_index, title=ch.title)
+
+
+@router.delete("/chapters/{chapter_id}")
+async def delete_outline_chapter(
+    book_id: uuid.UUID,
+    chapter_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """从大纲目录删除一章（含正文时请先确认）。"""
+    await _assert_book(db, book_id, user.id)
+    try:
+        remaining = await delete_chapter_and_renumber(db, book_id, chapter_id)
+    except ValueError as e:
+        msg = str(e)
+        if "not found" in msg.lower():
+            raise HTTPException(404, msg) from e
+        raise HTTPException(status_code=400, detail=msg) from e
+    return {"message": "chapter deleted", "remaining_chapters": remaining}
 
 
 @router.patch("/reorder")

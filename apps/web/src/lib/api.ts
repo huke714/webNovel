@@ -29,6 +29,7 @@ function isLongRunningPath(path: string): boolean {
     path.includes("/consistency-check") ||
     path.includes("/generate") ||
     path.includes("/outline/") ||
+    path.includes("/outline/revise") ||
     path.includes("/outline/plan") ||
     path.includes("/outline/sync-from-content") ||
     path.includes("/narrative-logic/") ||

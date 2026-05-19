@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { api } from "@/lib/api";
+import { AppTopBar } from "@/components/AppTopBar";
 
 type Example = {
   id: string;
@@ -44,9 +44,8 @@ export default function TrainingAdminPage() {
   };
 
   return (
-    <div style={{ maxWidth: 900, margin: "0 auto", padding: "2rem" }}>
-      <Link href="/dashboard">← 返回</Link>
-      <h1 style={{ margin: "1rem 0" }}>训练师后台</h1>
+    <div className="app-page" style={{ maxWidth: 900 }}>
+      <AppTopBar backHref="/dashboard" backLabel="← 书架" title="训练师后台" />
 
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>添加示例片段</h2>

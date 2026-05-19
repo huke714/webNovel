@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AppTopBar } from "@/components/AppTopBar";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { Book, Chapter, Foreshadowing, PeerReviewReport } from "@webnovel/shared";
@@ -10,7 +11,8 @@ import { ChapterEditor } from "@/components/ChapterEditor";
 import { AiHub } from "@/components/AiHub";
 import { NarrativeLogicPanel } from "@/components/NarrativeLogicPanel";
 import { BookExportPanel } from "@/components/BookExportPanel";
-import { ChapterNavigator, ChapterOutlineList } from "@/components/ChapterNavigator";
+import { ChapterNavigator } from "@/components/ChapterNavigator";
+import { OutlineCatalogEditor } from "@/components/OutlineCatalogEditor";
 import { OutlinePlanPanel, type OutlinePlan } from "@/components/OutlinePlanPanel";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
 
@@ -18,14 +20,28 @@ type Tab = "ai" | "write" | "outline" | "world" | "foreshadowing" | "settings";
 
 const TAB_KEYS: Tab[] = ["ai", "write", "outline", "world", "foreshadowing", "settings"];
 
+/** 最后一章有正文（不含 AI 摘要）的下一章序号 */
 function suggestReviseFromOrder(chapters: Chapter[]) {
-  let lastWritten = 0;
+  let lastWithBody = 0;
   for (const c of chapters) {
-    if ((c.content || "").trim() || (c.summary || "").trim()) {
-      lastWritten = Math.max(lastWritten, c.order_index);
+    if ((c.content || "").trim()) {
+      lastWithBody = Math.max(lastWithBody, c.order_index);
     }
   }
-  return lastWritten > 0 ? lastWritten + 1 : 1;
+  return lastWithBody > 0 ? lastWithBody + 1 : 1;
+}
+
+const ARC_LINE_RE =
+  /(?:^|\n)\s*(?:第)?\d+\s*[~～\-—至到]\s*(?:第)?\d+\s*章?\s*[：:][^\n]*/g;
+
+/** 去掉分阶段规划行，保留纯修改意见（若全是规划行则退回原文） */
+function extractRevisionFeedback(text: string): string {
+  const stripped = text.replace(ARC_LINE_RE, "").trim();
+  return stripped || text.trim();
+}
+
+function countChaptersWithBody(chapters: Chapter[]) {
+  return chapters.filter((c) => (c.content || "").trim()).length;
 }
 
 /** 从「1~30章：主题」等行推断末章序号，用于自动对齐目标章节数 */
@@ -194,7 +210,8 @@ export default function BookWorkspacePage() {
   };
 
   const reviseOutline = async (tailOnly: boolean) => {
-    const feedback = outlineFeedback.trim();
+    const rawFeedback = outlineFeedback.trim();
+    const feedback = extractRevisionFeedback(rawFeedback);
     if (!feedback) {
       action.setStatus({ phase: "error", message: "请填写大纲修改意见" });
       return;
@@ -204,48 +221,85 @@ export default function BookWorkspacePage() {
       return;
     }
     const maxOrder = Math.max(...chapters.map((c) => c.order_index));
+    const bodyCount = countChaptersWithBody(chapters);
+
     if (tailOnly) {
       const from = outlineReviseAutoAfterWritten
         ? suggestReviseFromOrder(chapters)
-        : outlineReviseFrom;
+        : Math.floor(Number(outlineReviseFrom));
+
+      if (!outlineReviseAutoAfterWritten) {
+        if (!Number.isFinite(from) || from < 1 || from > maxOrder) {
+          action.setStatus({
+            phase: "error",
+            message: `起始章须在 1–${maxOrder} 之间`,
+          });
+          return;
+        }
+      }
+
       if (from > maxOrder) {
         action.setStatus({
           phase: "error",
-          message: "起始章已超过全书末章，请调小「从第几章起」或先写更多前文",
+          message:
+            "按正文判断，全书已无后续章节可修订。请取消「从已写正文之后续改」并手动指定起始章，或使用「修正全书大纲」。",
         });
         return;
       }
-      if (from <= 1) {
-        if (
-          !confirm(
-            "当前尚无已写正文，将修订全书大纲（与「修正全书大纲」相同）。若只想改后半部分，请先取消勾选「从已写正文之后续改」并指定起始章。继续？"
-          )
-        ) {
-          return;
-        }
-      } else if (!confirm(`将锁定第 1–${from - 1} 章大纲与正文，仅修订第 ${from} 章及之后。确定继续？`)) {
+
+      if (bodyCount === 0) {
+        action.setStatus({
+          phase: "error",
+          message:
+            "尚无章节正文。请先在「写作」页写几章，或取消「从已写正文之后续改」后手动填写从第几章起重修大纲。",
+        });
         return;
       }
+
+      if (from <= 1) {
+        action.setStatus({
+          phase: "error",
+          message:
+            "无法确定后续起点（尚无已写正文之后的章节）。请取消自动定位并指定起始章，或使用「修正全书大纲」。",
+        });
+        return;
+      }
+
+      if (
+        !confirm(
+          `将锁定第 1–${from - 1} 章大纲与正文（共 ${from - 1} 章），仅 AI 修订第 ${from}–${maxOrder} 章大纲。确定继续？`
+        )
+      ) {
+        return;
+      }
+
+      await runBtn(
+        "outline-revise-tail",
+        `正在保留前 ${from - 1} 章，修订第 ${from}–${maxOrder} 章大纲（请勿关闭页面）…`,
+        async () => {
+          const body = {
+            user_feedback: feedback,
+            refresh_foreshadowings: true,
+            ...(outlineReviseAutoAfterWritten
+              ? { auto_from_after_written: true }
+              : { from_order_index: from }),
+          };
+          const res = await api.post<{ message: string }>(`/books/${id}/outline/revise`, body);
+          await load();
+          return res.message;
+        }
+      );
+      return;
     }
+
     await runBtn(
-      tailOnly ? "outline-revise-tail" : "outline-revise",
-      tailOnly
-        ? "正在保留前文、修订后续大纲…"
-        : "正在根据您的意见修订全书大纲…",
+      "outline-revise",
+      "正在根据您的意见修订全书大纲（请勿关闭页面）…",
       async () => {
-        const body = tailOnly
-          ? {
-              user_feedback: feedback,
-              refresh_foreshadowings: true,
-              ...(outlineReviseAutoAfterWritten
-                ? { auto_from_after_written: true }
-                : { from_order_index: outlineReviseFrom }),
-            }
-          : { user_feedback: feedback, refresh_foreshadowings: true };
-        const res = await api.post<{
-          message: string;
-          revised_from_order?: number;
-        }>(`/books/${id}/outline/revise`, body);
+        const res = await api.post<{ message: string }>(`/books/${id}/outline/revise`, {
+          user_feedback: feedback,
+          refresh_foreshadowings: true,
+        });
         await load();
         return res.message;
       }
@@ -356,18 +410,8 @@ export default function BookWorkspacePage() {
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
-      <header
-        style={{
-          borderBottom: "1px solid var(--border)",
-          padding: "0.75rem 1.5rem",
-          display: "flex",
-          alignItems: "center",
-          gap: "1rem",
-        }}
-      >
-        <Link href="/dashboard" style={{ color: "var(--muted)" }}>← 书架</Link>
-        <h1 style={{ fontSize: "1.1rem", flex: 1 }}>{book.title}</h1>
-        <nav style={{ display: "flex", gap: "0.5rem" }}>
+      <AppTopBar sticky backHref="/dashboard" backLabel="书架" title={book.title}>
+        <nav style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
           {(["write", "outline", "world", "foreshadowing", "ai", "settings"] as Tab[]).map((t) => (
             <button
               key={t}
@@ -387,7 +431,7 @@ export default function BookWorkspacePage() {
             </button>
           ))}
         </nav>
-      </header>
+      </AppTopBar>
 
       <main style={{ flex: 1, padding: "1rem 1.5rem" }}>
         <ActionStatusBar status={action.status} onDismiss={action.clear} />
@@ -453,7 +497,7 @@ export default function BookWorkspacePage() {
             <NarrativeLogicPanel bookId={id} onStudied={() => void load()} />
             <div className="card">
             <p style={{ marginBottom: "1rem", color: "var(--muted)" }}>
-              从梗概 AI 展开分卷分章大纲（将先建立叙事逻辑观）。填写分阶段规划后请「解析生成计划」，再点击各阶段单独生成（如 1~30 章、31~80 章），避免一次性请求超时。无分阶段规划时可用「AI 生成大纲」一次性生成。若已写过正文，请先在「设置」同步人物表。
+              从梗概 AI 展开分卷分章大纲（将先建立叙事逻辑观）。填写分阶段规划后请「解析生成计划」逐阶段生成；下方目录可手动改标题、情节点、顺序，或增删章节。若已写过正文，请先在「设置」同步人物表。
             </p>
             <div
               style={{
@@ -553,7 +597,7 @@ export default function BookWorkspacePage() {
                   </label>
                 ) : (
                   <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
-                    建议从第 {suggestReviseFromOrder(chapters)} 章起（最后一章有正文之后）
+                    建议从第 {suggestReviseFromOrder(chapters)} 章起（按已写正文，不含摘要）
                   </span>
                 )}
               </div>
@@ -563,7 +607,7 @@ export default function BookWorkspacePage() {
                   busy={activeBtn === "outline-revise-tail"}
                   busyLabel="修订中…"
                   disabled={actionBusy || chapters.length === 0}
-                  onClick={() => reviseOutline(true)}
+                  onClick={() => void reviseOutline(true)}
                 >
                   保留前文，修正后续大纲
                 </BusyButton>
@@ -572,7 +616,7 @@ export default function BookWorkspacePage() {
                   busy={activeBtn === "outline-revise"}
                   busyLabel="修订中…"
                   disabled={actionBusy || chapters.length === 0}
-                  onClick={() => reviseOutline(false)}
+                  onClick={() => void reviseOutline(false)}
                 >
                   修正全书大纲
                 </BusyButton>
@@ -620,8 +664,11 @@ export default function BookWorkspacePage() {
                 重置大纲
               </BusyButton>
             </div>
-            <ChapterOutlineList
+            <OutlineCatalogEditor
+              bookId={id}
               chapters={chapters}
+              onRefresh={load}
+              disabled={actionBusy}
               onOpenChapter={(ch) => {
                 setActiveChapter(ch);
                 setTabAndUrl("write");

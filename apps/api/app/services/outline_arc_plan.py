@@ -119,12 +119,172 @@ def build_arc_count_rule(arcs: list[ChapterArc], chapter_count: int) -> str:
     ]
     for arc in normalized:
         n = arc.chapter_count
-        lines.append(f"- 第 {arc.start}–{arc.end} 章（{n} 章），卷主题/剧情重心：{arc.theme}")
+        lines.append(
+            f"- 第 {arc.start}–{arc.end} 章（{n} 章），阶段梗概：{arc.theme}"
+            "（该卷每一章的 core_events 须在此梗概定义的故事线内展开，不得偏离）"
+        )
     lines.append(
         f"所有 volumes 的 chapters 之和必须恰好等于 {chapter_count}。"
-        "各章 core_events 须体现所在阶段主题，阶段之间剧情衔接自然、递进清晰。"
+        "各章 core_events 必须落实其所在阶段的梗概（谁、何地、何种冲突与转折），"
+        "阶段之间仅做衔接，不得提前写入后续阶段的主线剧情。"
     )
     return "\n".join(lines)
+
+
+def build_arc_stage_directive(arc: ChapterArc, batch_start: int, batch_end: int) -> str:
+    """生成本批章节须遵循的阶段梗概说明（用于分阶段目录生成）。"""
+    total = arc.chapter_count
+    pos_start = batch_start - arc.start + 1
+    pos_end = batch_end - arc.start + 1
+    lines = [
+        f"阶段范围：第 {arc.start}–{arc.end} 章（本阶段共 {total} 章）",
+        f"阶段剧情梗概：{arc.theme}",
+        f"本批须生成：第 {batch_start}–{batch_end} 章（本阶段内第 {pos_start}–{pos_end} 章）。",
+        "",
+        "硬性要求：",
+        "1. 每一章的 title 与 core_events 必须服务于上述阶段梗概，按章序推进该阶段故事线；",
+        "2. 不得写成与梗概无关的支线，不得跳至其他阶段或全书终局剧情；",
+        "3. 若梗概含多个要素（如「侯府生存+隐忍反击」），须在本阶段全部章节中按起承转合分配：",
+        "   前段体现前半要素，后段逐步过渡到后半要素，本批章节落在该阶段的对应进度；",
+        "4. core_events 须写清具体场面与因果，避免空泛「继续冒险」「局势变化」；",
+        "5. 爽点密度须符合本阶段篇幅：禁止把后期高潮、终极翻盘、大结局提前到本阶段。",
+    ]
+    if pos_start == 1:
+        lines.append("6. 本批含本阶段开篇：须交代本阶段起点处境与核心矛盾。")
+    if pos_end == total:
+        lines.append(
+            "6. 本批含本阶段收束：仅收束本阶段矛盾，可留悬念，但不得写出后续阶段才应出现的情节。"
+        )
+    return "\n".join(lines)
+
+
+def arcs_from_plan_steps(steps: list[dict]) -> list[ChapterArc]:
+    out: list[ChapterArc] = []
+    for s in steps:
+        if not isinstance(s, dict):
+            continue
+        try:
+            out.append(
+                ChapterArc(
+                    int(s["start"]),
+                    int(s["end"]),
+                    str(s.get("theme") or ""),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def sanitize_extra_feedback_for_stage(
+    extra: str,
+    current: ChapterArc,
+    all_arcs: list[ChapterArc],
+) -> str:
+    """去掉作者补充中可能泄露后续阶段/全书终局的内容。"""
+    text = strip_arc_lines(extra or "")
+    if not text:
+        return ""
+    future = [a for a in all_arcs if a.start > current.end]
+    kept: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        drop = False
+        for a in future:
+            if a.theme and a.theme in stripped:
+                drop = True
+                break
+            if re.search(
+                rf"(?:第)?{a.start}\s*[~～\-—至到]\s*(?:第)?{a.end}\s*章?",
+                stripped,
+            ):
+                drop = True
+                break
+        if not drop:
+            kept.append(stripped)
+    return "\n".join(kept).strip()
+
+
+def build_stage_isolation_block(
+    current: ChapterArc,
+    *,
+    prior_arcs: list[ChapterArc] | None = None,
+) -> str:
+    """局部上下文隔离说明：明确模型可见/不可见的规划范围。"""
+    lines = [
+        "【局部上下文隔离 — 必须遵守】",
+        f"你正在**独立规划**第 {current.start}–{current.end} 章，本阶段唯一剧情目标：",
+        f"「{current.theme}」",
+        "",
+        "禁止事项：",
+        f"- 不得写入第 {current.end + 1} 章及之后才会发生的主线、人物命运、终极冲突或结局；",
+        "- 不得因全书梗概/叙事逻辑中的后期信息而提前展开未本阶段梗概涵盖的爽点或高潮；",
+        "- 本批章节的情绪曲线应服务于本阶段篇幅，避免前期章节即出现全书级高潮。",
+    ]
+    prior = prior_arcs or []
+    if prior:
+        lines.append("")
+        lines.append("前序阶段（仅供衔接人物状态与因果，勿复述其全部剧情、勿提前其后内容）：")
+        for a in prior:
+            lines.append(
+                f"- 第 {a.start}–{a.end} 章（已规划）：{a.theme[:120]}"
+            )
+    else:
+        lines.append("")
+        lines.append("（无前序已规划阶段；本阶段从全书起点按梗概开篇。）")
+    lines.append("")
+    lines.append(
+        f"允许写入范围：仅第 {current.start}–{current.end} 章，且须全部落在「{current.theme}」内。"
+    )
+    return "\n".join(lines)
+
+
+def build_isolated_logline_blurb(book_logline: str, arc: ChapterArc, *, max_len: int = 320) -> str:
+    """全书梗概的截断摘录，附加隔离声明，避免模型按全篇展开。"""
+    blurb = (book_logline or "").strip()
+    if len(blurb) > max_len:
+        blurb = blurb[: max_len - 1].rstrip() + "…"
+    if not blurb:
+        blurb = "（作者未提供全书梗概）"
+    return (
+        f"{blurb}\n\n"
+        f"⚠️ 以上为全书背景摘录，仅供人物/世界观锚定。"
+        f"本任务**仅**生成第 {arc.start}–{arc.end} 章目录，剧情重心只能是：「{arc.theme}」。"
+        "摘录中的终局、后期势力、后续主线**不得**出现在本批章节大纲中。"
+    )
+
+
+def build_isolated_narrative_logic(logic_text: str, arc: ChapterArc) -> str:
+    """叙事逻辑观注入时附加阶段边界。"""
+    base = (logic_text or "").strip() or "（未设定）"
+    return (
+        f"{base}\n\n"
+        f"（应用范围：仅指导第 {arc.start}–{arc.end} 章的节奏与因果写法；"
+        f"不得据此推断并提前写入超出「{arc.theme}」的情节。）"
+    )
+
+
+def build_stage_user_feedback(
+    arc: ChapterArc,
+    extra_feedback: str = "",
+    *,
+    include_theme_header: bool = False,
+) -> str:
+    """合并阶段梗概与作者补充说明，供阶段内逐批生成时注入。"""
+    parts: list[str] = []
+    if include_theme_header:
+        parts.extend(
+            [
+                f"【本阶段梗概·须贯穿本阶段全部章节】{arc.theme}",
+                f"（第 {arc.start}–{arc.end} 章，共 {arc.chapter_count} 章；章节目录须按此故事线依次展开）",
+            ]
+        )
+    extra = (extra_feedback or "").strip()
+    if extra:
+        parts.append(f"【作者补充·限本阶段】{extra}")
+    return "\n".join(parts)
 
 
 def arcs_to_metadata(arcs: list[ChapterArc]) -> list[dict]:

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AI网文小说生成器",
-  description: "可控、连贯、可成长的AI网文写作助手",
+  title: "世界线编辑器 — 读不如写",
+  description: "读不如写，动笔的你就是下一个江南！在无数可能的分叉里，书写属于你的故事线。",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -8,6 +8,7 @@ import { BookShelfCard } from "@/components/BookShelfCard";
 import { GenrePicker } from "@/components/GenrePicker";
 import { TitlePicker } from "@/components/TitlePicker";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
+import { AppTopBar } from "@/components/AppTopBar";
 
 export default function DashboardPage() {
   const [books, setBooks] = useState<Book[]>([]);
@@ -42,18 +43,20 @@ export default function DashboardPage() {
   };
 
   return (
-    <div style={{ maxWidth: 800, margin: "0 auto", padding: "2rem 1.5rem" }}>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem", flexWrap: "wrap", gap: "0.5rem" }}>
-        <h1>我的书籍</h1>
-        <div style={{ display: "flex", gap: "0.5rem" }}>
-          <Link href="/settings/ai" className="btn btn-primary">
-            AI 接入
-          </Link>
-          <Link href="/" className="btn btn-ghost">
-            首页
-          </Link>
-        </div>
-      </header>
+    <div className="app-page">
+      <AppTopBar
+        title="我的书籍"
+        actions={
+          <>
+            <Link href="/settings/ai" className="btn btn-primary">
+              AI 接入
+            </Link>
+            <Link href="/" className="btn btn-ghost">
+              首页
+            </Link>
+          </>
+        }
+      />
 
       <div className="card" style={{ marginBottom: "2rem" }}>
         <h2 style={{ fontSize: "1rem", marginBottom: "1rem" }}>新建书籍</h2>

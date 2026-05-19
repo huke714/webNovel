@@ -34,7 +34,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="AI网文小说生成器 API",
+        title="世界线编辑器 API",
         version="0.1.0",
         lifespan=lifespan,
     )

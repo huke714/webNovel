@@ -19,10 +19,14 @@ from app.services.character_roster import (
 from app.services.narrative_logic import ensure_narrative_logic, format_narrative_logic_text
 from app.services.outline_arc_plan import (
     ChapterArc,
+    arcs_from_plan_steps,
     arcs_to_metadata,
+    build_stage_isolation_block,
+    build_stage_user_feedback,
     expand_arcs_to_target,
     infer_chapter_count_from_arcs,
     parse_chapter_arcs,
+    sanitize_extra_feedback_for_stage,
     strip_arc_lines,
 )
 from app.services.outline_generate import (
@@ -33,7 +37,12 @@ from app.services.outline_generate import (
     _sanitize_chapter_outline,
     generate_arc_chapter_defs,
 )
-from app.services.outline_manage import clear_chapters_from_order, clear_outline
+from app.services.outline_manage import (
+    clear_chapters_from_order,
+    clear_chapters_in_range,
+    clear_outline,
+    prune_empty_volumes,
+)
 from webnovel_model_router import ModelRouter
 
 PLAN_META_KEY = "outline_plan"
@@ -200,12 +209,33 @@ async def _persist_arc_volume(
     return len(chapter_defs)
 
 
+async def _clear_for_stage_generation(
+    db: AsyncSession,
+    book_id: uuid.UUID,
+    arc: ChapterArc,
+    *,
+    preserve_prior_chapters: bool,
+    clear_before_first: bool,
+) -> int:
+    """清理待生成阶段占用的章节；返回删除的章节数。"""
+    if preserve_prior_chapters:
+        removed = await clear_chapters_in_range(db, book_id, arc.start, arc.end)
+        await prune_empty_volumes(db, book_id)
+        return removed
+    if arc.start == 1 and clear_before_first:
+        return await clear_outline(db, book_id)
+    removed = await clear_chapters_from_order(db, book_id, arc.start)
+    await prune_empty_volumes(db, book_id)
+    return removed
+
+
 async def generate_outline_plan_step(
     db: AsyncSession,
     book_id: uuid.UUID,
     user_id: uuid.UUID,
     step_index: int,
     *,
+    preserve_prior_chapters: bool = True,
     clear_before_first: bool = True,
     refresh_foreshadowings_on_complete: bool = True,
 ) -> dict[str, Any]:
@@ -241,10 +271,14 @@ async def generate_outline_plan_step(
             f"请先完成阶段 {prev}（当前大纲仅到第 {max_order} 章，本阶段需从第 {arc.start} 章起）"
         )
 
-    if arc.start == 1 and clear_before_first:
-        await clear_outline(db, book_id)
-    else:
-        await clear_chapters_from_order(db, book_id, arc.start)
+    prior_count = max(0, arc.start - 1)
+    removed_in_stage = await _clear_for_stage_generation(
+        db,
+        book_id,
+        arc,
+        preserve_prior_chapters=preserve_prior_chapters,
+        clear_before_first=clear_before_first,
+    )
 
     await ensure_story_cast(db, book_id)
     char_r = await db.execute(select(Character).where(Character.book_id == book_id))
@@ -258,6 +292,19 @@ async def generate_outline_plan_step(
 
     existing_defs = await _load_existing_defs(db, book_id, arc.start)
     extra_feedback = str(plan.get("extra_feedback") or "")
+    all_arcs = arcs_from_plan_steps(steps if isinstance(steps, list) else [])
+    if not all_arcs:
+        arcs_meta = plan.get("arcs")
+        if isinstance(arcs_meta, list):
+            all_arcs = [
+                ChapterArc(int(a["start"]), int(a["end"]), str(a.get("theme") or ""))
+                for a in arcs_meta
+                if isinstance(a, dict)
+            ]
+    prior_arcs = [a for a in all_arcs if a.end < arc.start]
+    extra_sanitized = sanitize_extra_feedback_for_stage(extra_feedback, arc, all_arcs)
+    isolation_block = build_stage_isolation_block(arc, prior_arcs=prior_arcs)
+    stage_feedback = build_stage_user_feedback(arc, extra_sanitized)
 
     settings = get_settings()
     router = ModelRouter(settings.resolved_model_config_path())
@@ -268,7 +315,9 @@ async def generate_outline_plan_step(
         existing=existing_defs,
         protagonist=protagonist,
         logic_text=logic_text,
-        user_feedback=extra_feedback,
+        user_feedback=stage_feedback,
+        isolate_stage_context=True,
+        stage_isolation_block=isolation_block,
     )
 
     created = await _persist_arc_volume(db, book_id, arc, arc_defs, names, protagonist)
@@ -304,12 +353,24 @@ async def generate_outline_plan_step(
     await db.flush()
 
     total = await max_chapter_order(db, book_id)
+    preserved_note = ""
+    if preserve_prior_chapters and prior_count > 0:
+        preserved_note = f"，已保留前序第 1–{prior_count} 章"
+    elif not preserve_prior_chapters and arc.start > 1:
+        preserved_note = f"，已清除第 {arc.start} 章及之后全部大纲"
+    msg = (
+        f"阶段 {step_index} 已生成第 {arc.start}–{arc.end} 章（本阶段 {created} 章"
+        f"{preserved_note}）"
+    )
     return {
-        "message": f"阶段 {step_index} 已生成第 {arc.start}–{arc.end} 章（共 {created} 章）",
+        "message": msg,
         "step_index": step_index,
         "start": arc.start,
         "end": arc.end,
         "generated_count": created,
+        "removed_in_stage": removed_in_stage,
+        "preserved_prior_count": prior_count if preserve_prior_chapters else 0,
+        "preserve_prior_chapters": preserve_prior_chapters,
         "book_chapter_count": total,
         "target_chapter_count": plan.get("target_chapter_count"),
         "plan": plan,

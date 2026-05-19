@@ -24,6 +24,12 @@ from app.services.outline_arc_plan import (
     ChapterArc,
     arcs_to_metadata,
     build_arc_count_rule,
+    build_arc_stage_directive,
+    build_isolated_logline_blurb,
+    build_isolated_narrative_logic,
+    build_stage_isolation_block,
+    build_stage_user_feedback,
+    sanitize_extra_feedback_for_stage,
     expand_arcs_to_target,
     infer_chapter_count_from_arcs,
     normalize_arcs_for_generation,
@@ -52,6 +58,13 @@ _OUTLINE_SYSTEM = (
     "若用户指定章节总数，chapters 数量必须严格等于该数字。"
     "须包含 foreshadowings 数组（可为空），与全书大纲一致。"
     "字符串内禁止未转义双引号与换行；core_events 每条不超过 50 字；务必输出完整闭合的 JSON。"
+)
+
+_OUTLINE_ARC_STAGE_SYSTEM = (
+    _OUTLINE_SYSTEM
+    + " 当前为分阶段局部生成：仅允许规划指定章节区间内的目录，"
+    "必须严格落在本阶段梗概内，禁止提前写入后续阶段或全书终局剧情，"
+    "禁止爽点前置与叙事密度失衡（前期章节不得出现全书级高潮）。"
 )
 
 
@@ -227,18 +240,38 @@ def _format_compact_outline_digest(
     return "\n".join(lines) if lines else "（无）"
 
 
-def _summarize_planned_chapters(chapters: list[dict], *, tail: int = 12) -> str:
+def _summarize_planned_chapters(
+    chapters: list[dict],
+    *,
+    tail: int = 12,
+    isolated: bool = False,
+) -> str:
     if not chapters:
         return "（尚无章节）"
+    effective_tail = min(tail, 6) if isolated else tail
     lines: list[str] = []
-    start = max(0, len(chapters) - tail)
-    for i, ch in enumerate(chapters[start:], start + start + 1):
+    start = max(0, len(chapters) - effective_tail)
+    for order, ch in enumerate(chapters[start:], start + start + 1):
         events = ch.get("core_events") or []
-        ev = "；".join(str(e) for e in events[:3]) if events else "（待展开）"
-        title = ch.get("title") or f"第{i}章"
-        lines.append(f"第{i}章《{title}》：{ev}")
-    if len(chapters) > tail:
-        lines.insert(0, f"（前 {len(chapters) - tail} 章已规划，以下为最近章节）")
+        if isolated:
+            ev = "；".join(str(e) for e in events[:2]) if events else "（待展开）"
+            if len(ev) > 120:
+                ev = ev[:119] + "…"
+        else:
+            ev = "；".join(str(e) for e in events[:3]) if events else "（待展开）"
+        title = ch.get("title") or f"第{order}章"
+        lines.append(f"第{order}章《{title}》：{ev}")
+    if len(chapters) > effective_tail:
+        hidden = len(chapters) - effective_tail
+        prefix = (
+            f"（前序共 {len(chapters)} 章，仅摘录衔接用最近 {effective_tail} 章；"
+            "勿依据已删节的远期伏笔展开本批）"
+            if isolated
+            else f"（前 {hidden} 章已规划，以下为最近章节）"
+        )
+        lines.insert(0, prefix)
+    if isolated:
+        lines.append("（以上仅为前序衔接；本批须在当阶段范围内独立展开，不得提前后期剧情。）")
     return "\n".join(lines)
 
 
@@ -303,14 +336,16 @@ async def _call_outline_llm(
     *,
     temperature: float = 0.45,
     expected_chapters: int | None = None,
+    system_content: str | None = None,
 ) -> dict:
+    system = system_content or _OUTLINE_SYSTEM
     last_error: Exception | None = None
     for attempt, temp in enumerate([temperature, max(0.2, temperature - 0.2)]):
         try:
             resp = await router.complete(
                 TaskType.OUTLINE_EXPAND,
                 [
-                    {"role": "system", "content": _OUTLINE_SYSTEM},
+                    {"role": "system", "content": system},
                     {"role": "user", "content": prompt},
                 ],
                 temperature=temp,
@@ -340,29 +375,55 @@ async def _generate_supplemental_chapters(
     logic_text: str,
     arc: ChapterArc | None = None,
     user_feedback: str = "",
+    isolate_stage_context: bool = False,
+    stage_isolation_block: str = "",
 ) -> list[dict]:
     end_index = start_index + count - 1
+    arc_stage_directive = (
+        build_arc_stage_directive(arc, start_index, end_index) if arc else ""
+    )
+    isolated = isolate_stage_context and arc is not None
+    logline = (
+        build_isolated_logline_blurb(book.logline or "", arc)
+        if isolated
+        else (book.logline or "")
+    )
+    narrative = (
+        build_isolated_narrative_logic(logic_text, arc) if isolated else logic_text
+    )
     prompt = render_template(
         "outline_generate_supplement.j2",
         title=book.title,
         genre=book.genre,
-        logline=book.logline,
-        existing_summary=_summarize_planned_chapters(existing),
+        logline=logline,
+        stage_isolated=isolated,
+        stage_isolation_block=stage_isolation_block if isolated else "",
+        existing_summary=_summarize_planned_chapters(existing, isolated=isolated),
         start_index=start_index,
         end_index=end_index,
         chapter_count=count,
         protagonist_name=protagonist,
-        narrative_logic_text=logic_text,
+        narrative_logic_text=narrative,
+        arc_stage_directive=arc_stage_directive,
         arc_theme=arc.theme if arc else "",
         arc_start=arc.start if arc else start_index,
         arc_end=arc.end if arc else end_index,
         user_feedback=(user_feedback or "").strip(),
     )
+    system = (
+        _OUTLINE_ARC_STAGE_SYSTEM
+        if isolated or arc_stage_directive
+        else _OUTLINE_SYSTEM
+    )
     last_err: Exception | None = None
     for temp in (0.4, 0.25):
         try:
             data = await _call_outline_llm(
-                router, prompt, temperature=temp, expected_chapters=count
+                router,
+                prompt,
+                temperature=temp,
+                expected_chapters=count,
+                system_content=system,
             )
             new_chapters = _flatten_chapters(data)
             if len(new_chapters) >= count:
@@ -530,6 +591,11 @@ def _chapter_has_body(ch: Chapter) -> bool:
     return bool((ch.content or "").strip() or (ch.summary or "").strip())
 
 
+def _chapter_has_prose(ch: Chapter) -> bool:
+    """用户实际写的正文（不含仅 AI 摘要）。"""
+    return bool((ch.content or "").strip())
+
+
 def resolve_revise_from_order(
     chapters: list[Chapter],
     *,
@@ -541,13 +607,16 @@ def resolve_revise_from_order(
         raise ValueError("暂无章节")
     max_order = max(c.order_index for c in chapters)
     if auto_from_after_written:
-        written = [c.order_index for c in chapters if _chapter_has_body(c)]
+        written = [c.order_index for c in chapters if _chapter_has_prose(c)]
         if not written:
-            return 1
+            raise ValueError(
+                "尚无章节正文，无法自动确定后续修订起点。"
+                "请先在写作页撰写部分章节，或手动指定「从第 N 章起」。"
+            )
         start = max(written) + 1
         if start > max_order:
             raise ValueError(
-                "全书章节均已有正文或摘要，无法自动确定后续修订起点。"
+                "按正文判断，全书已无后续章节可修订。"
                 "请手动指定「从第 N 章起」或使用全书修正。"
             )
         return start
@@ -980,6 +1049,8 @@ async def generate_arc_chapter_defs(
     protagonist: str,
     logic_text: str,
     user_feedback: str = "",
+    isolate_stage_context: bool = True,
+    stage_isolation_block: str = "",
 ) -> list[dict]:
     """为单个分阶段规划生成该阶段全部章节大纲定义。"""
     need = arc.chapter_count
@@ -1001,6 +1072,8 @@ async def generate_arc_chapter_defs(
             logic_text=logic_text,
             arc=arc,
             user_feedback=user_feedback,
+            isolate_stage_context=isolate_stage_context,
+            stage_isolation_block=stage_isolation_block,
         )
         if not extra:
             rounds += 1
@@ -1029,6 +1102,8 @@ async def _generate_outline_by_arcs(
     normalized = expand_arcs_to_target(arcs, chapter_count)
     chapter_defs: list[dict] = []
     for arc in normalized:
+        prior = [a for a in normalized if a.end < arc.start]
+        extra = sanitize_extra_feedback_for_stage(user_feedback, arc, normalized)
         arc_defs = await generate_arc_chapter_defs(
             router,
             book,
@@ -1036,7 +1111,9 @@ async def _generate_outline_by_arcs(
             existing=chapter_defs,
             protagonist=protagonist,
             logic_text=logic_text,
-            user_feedback=user_feedback,
+            user_feedback=build_stage_user_feedback(arc, extra),
+            isolate_stage_context=True,
+            stage_isolation_block=build_stage_isolation_block(arc, prior_arcs=prior),
         )
         chapter_defs.extend(arc_defs)
     if len(chapter_defs) < chapter_count:
