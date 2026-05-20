@@ -7,10 +7,10 @@ import re
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Book, Character, Chapter, WorldSetting
+from app.models import Book, Character, CharacterState, Chapter, WorldSetting
 from app.services.router_factory import get_model_router
 from app.services.text_escape import escape_fstring
 from webnovel_model_router import ModelRouter
@@ -62,6 +62,14 @@ def format_character_roster(characters: list[Character], book: Book | None = Non
             }
         )
     return roster
+
+
+async def clear_story_cast(db: AsyncSession, book_id: uuid.UUID) -> None:
+    """清空人物名册时先删除状态记录，避免外键约束阻止重建。"""
+    character_ids = select(Character.id).where(Character.book_id == book_id)
+    await db.execute(delete(CharacterState).where(CharacterState.character_id.in_(character_ids)))
+    await db.execute(delete(Character).where(Character.book_id == book_id))
+    await db.flush()
 
 
 async def build_scene_beats(db: AsyncSession, book_id: uuid.UUID, before_order: int, limit: int = 8) -> list[str]:

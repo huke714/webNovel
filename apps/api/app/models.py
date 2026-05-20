@@ -143,6 +143,37 @@ class CharacterState(Base):
     character: Mapped["Character"] = relationship(back_populates="states")
 
 
+class CharacterGraphSnapshot(Base):
+    __tablename__ = "character_graph_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    book_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("books.id"), index=True)
+    chapter_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("chapters.id"), nullable=True
+    )
+    chapter_order: Mapped[int] = mapped_column(Integer, default=0)
+    graph_data: Mapped[dict] = mapped_column(JSONB, default=dict)
+    source: Mapped[str] = mapped_column(String(30), default="seed")  # seed | ai | correction
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CharacterGraphCorrection(Base):
+    __tablename__ = "character_graph_corrections"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    book_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("books.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    source_name: Mapped[str] = mapped_column(String(100))
+    target_name: Mapped[str] = mapped_column(String(100))
+    relation: Mapped[str] = mapped_column(String(100))
+    strength: Mapped[int] = mapped_column(Integer, default=5)
+    bidirectional: Mapped[bool] = mapped_column(Boolean, default=True)
+    relation_type: Mapped[str] = mapped_column(String(50), default="unknown")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    chapter_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class StyleProfile(Base):
     __tablename__ = "style_profiles"
 

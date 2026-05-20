@@ -69,9 +69,13 @@ async def apply_outline_revision_in_place(
     """Patch chapter outlines in-place for the requested tail range."""
     from sqlalchemy import select
 
-    from app.models import Volume
+    from app.models import Book, Volume
+    from app.services.novel_rule_engine import enrich_outline_with_chapter_card, get_novel_config
     from app.services.outline_chapter_sanitize import sanitize_chapter_outline
 
+    book_r = await db.execute(select(Book).where(Book.id == book_id))
+    book = book_r.scalar_one()
+    novel_config = get_novel_config(book)
     sorted_chs = sorted(chapters, key=lambda c: c.order_index)
     if through_order_index is not None:
         tail_chs = [
@@ -102,12 +106,22 @@ async def apply_outline_revision_in_place(
     for ch, ch_data in zip(tail_chs, new_defs):
         clean = sanitize_chapter_outline(ch_data, names, protagonist)
         ch.title = clean["title"] or f"第{ch.order_index}章"
-        ch.outline_snapshot = {
-            "core_events": clean["core_events"],
-            "shuangdian_type": clean["shuangdian_type"],
-            "emotion_curve": clean["emotion_curve"],
-            "target_words": clean["target_words"],
-        }
+        ch.outline_snapshot = enrich_outline_with_chapter_card(
+            book,
+            ch,
+            {
+                "core_events": clean["core_events"],
+                "shuangdian_type": clean["shuangdian_type"],
+                "emotion_curve": clean["emotion_curve"],
+                "target_words": clean["target_words"],
+                "conflict": clean["conflict"],
+                "gain": clean["gain"],
+                "hook": clean["hook"],
+                "forbidden": clean["forbidden"],
+                "rule_tags": clean["rule_tags"],
+            },
+            config=novel_config,
+        )
     if from_order_index <= 1:
         vol_payload = data.get("volumes")
         if isinstance(vol_payload, list) and vol_payload:

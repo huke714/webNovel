@@ -200,7 +200,7 @@ export function AiHub({ bookId, onNavigateWrite, onNavigateOutline, onAfterActio
             />
             <AiAction
               label="章节目录"
-              desc="拆分与生成"
+              desc="阶段与章节卡"
               disabled={!!busy || !onNavigateOutline}
               onClick={() => onNavigateOutline?.()}
             />
@@ -224,7 +224,7 @@ export function AiHub({ bookId, onNavigateWrite, onNavigateOutline, onAfterActio
             />
             <AiAction
               label="写作·生成章节"
-              desc="编辑器内操作"
+              desc="规则生成与修订"
               disabled={!!busy}
               onClick={() => onNavigateWrite?.()}
             />

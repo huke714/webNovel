@@ -27,7 +27,9 @@ from app.config import get_settings
 from app.services.router_factory import get_model_router
 from app.services.memory import MemoryService
 from app.services.polish import PolishService
+from app.services.pace_service import PaceService
 from app.services.quality_evaluator import QualityEvaluator
+from app.services.novel_rule_engine import enrich_outline_with_chapter_card, get_novel_config
 from webnovel_shared.schemas import (
     ChapterGenerateRequest,
     ChapterGenerateResult,
@@ -38,6 +40,7 @@ from webnovel_shared.schemas import (
     ChapterOut,
     PeerReviewReport,
     MemoryContextOut,
+    PaceReportOut,
     PolishRequest,
     PolishResult,
     QualityReport,
@@ -111,10 +114,37 @@ async def update_chapter(
     if "content" in body:
         ch.content = body["content"]
     if "outline_snapshot" in body:
-        ch.outline_snapshot = body["outline_snapshot"]
+        book_r = await db.execute(select(Book).where(Book.id == ch.book_id))
+        book = book_r.scalar_one()
+        ch.outline_snapshot = enrich_outline_with_chapter_card(
+            book,
+            ch,
+            body["outline_snapshot"] or {},
+            config=get_novel_config(book),
+        )
     if check_consistency and (ch.content or "").strip():
         consistency = ConsistencyService(db)
         await consistency.check_and_persist(ch, ch.book_id, chapter_id, ch.content)
+    return _chapter_out(ch)
+
+
+@router.post("/chapters/{chapter_id}/outline/enrich", response_model=ChapterOut)
+async def enrich_chapter_outline_endpoint(
+    chapter_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    book_r = await db.execute(select(Book).where(Book.id == ch.book_id))
+    book = book_r.scalar_one()
+    ch.outline_snapshot = enrich_outline_with_chapter_card(
+        book,
+        ch,
+        ch.outline_snapshot or {},
+        config=get_novel_config(book),
+    )
+    await db.flush()
+    await db.refresh(ch)
     return _chapter_out(ch)
 
 
@@ -246,6 +276,82 @@ async def consistency_fix(
         issues=issues,
         has_blocking=any(i.severity == "block" for i in issues),
         auto_fixed=auto_fixed and auto_apply,
+        content=text if auto_apply else None,
+    )
+
+
+@router.post("/chapters/{chapter_id}/pace-check", response_model=PaceReportOut)
+async def pace_check(
+    chapter_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    text = (ch.content or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="章节正文为空，无法校验节奏")
+    svc = PaceService(db)
+    try:
+        issues, metrics = await svc.check_and_persist(ch, ch.book_id, chapter_id, text)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"节奏校验失败：{e}") from e
+    return PaceReportOut(
+        chapter_id=chapter_id,
+        issues=issues,
+        metrics=metrics,
+        passed=not any(i.severity == "block" for i in issues),
+        has_blocking=any(i.severity == "block" for i in issues),
+        content=ch.content,
+    )
+
+
+@router.post("/chapters/{chapter_id}/pace-fix", response_model=PaceReportOut)
+async def pace_fix(
+    chapter_id: uuid.UUID,
+    auto_apply: bool = Query(True, description="将节奏修订写回章节"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    text = (ch.content or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="章节正文为空，无法修订节奏")
+    svc = PaceService(db)
+    try:
+        issues, metrics = await svc.check(ch.book_id, chapter_id, text)
+        if not issues:
+            await svc.check_and_persist(ch, ch.book_id, chapter_id, text)
+            return PaceReportOut(
+                chapter_id=chapter_id,
+                issues=[],
+                metrics=metrics,
+                passed=True,
+                has_blocking=False,
+                content=text,
+            )
+        fixed = await svc.fix(ch.book_id, chapter_id, text, issues, metrics)
+        auto_fixed = fixed != text
+        if auto_apply and auto_fixed:
+            ch.content = fixed
+            text = fixed
+        issues, metrics = await svc.check_and_persist(
+            ch,
+            ch.book_id,
+            chapter_id,
+            text,
+            pace_auto_fixed=auto_fixed and auto_apply,
+            repair_attempts=1 if auto_fixed else 0,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"节奏修订失败：{e}") from e
+    return PaceReportOut(
+        chapter_id=chapter_id,
+        issues=issues,
+        metrics=metrics,
+        passed=not any(i.severity == "block" for i in issues),
+        has_blocking=any(i.severity == "block" for i in issues),
+        auto_fixed=auto_fixed and auto_apply,
+        repair_attempts=1 if auto_fixed else 0,
         content=text if auto_apply else None,
     )
 

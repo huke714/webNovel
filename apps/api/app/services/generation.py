@@ -102,6 +102,7 @@ class GenerationService:
                     model_id=run.model_id,
                     prompt_hash=run.prompt_hash,
                     token_usage=resp.usage,
+                    slow_brake=req.slow_brake,
                 )
                 return result
             except (ValueError, ValidationError):
@@ -199,6 +200,7 @@ class GenerationService:
                     model_id=run.model_id,
                     prompt_hash=run.prompt_hash,
                     token_usage=resp.usage,
+                    slow_brake=False,
                 )
                 return result
             except (ValueError, ValidationError):
@@ -270,6 +272,7 @@ class GenerationService:
             chapter.book_id,
             chapter_id,
             parsed,
+            slow_brake=False,
         )
         return parsed
 
@@ -305,5 +308,6 @@ class GenerationService:
             chapter.book_id,
             chapter_id,
             parsed,
+            slow_brake=req.slow_brake,
         )
         return parsed

@@ -35,7 +35,8 @@ function isLongRunningPath(path: string): boolean {
     path.includes("/outline/plan") ||
     path.includes("/outline/sync-from-content") ||
     path.includes("/narrative-logic/") ||
-    path.includes("/peer-review")
+    path.includes("/peer-review") ||
+    path.includes("/character-graph")
   );
 }
 

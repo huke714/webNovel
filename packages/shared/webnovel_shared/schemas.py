@@ -89,6 +89,102 @@ class NarrativeLogicOut(BaseModel):
     reference_works: list[ReferenceWorkOut] = Field(default_factory=list)
 
 
+# --- Novel rule engine ---
+class NovelConfig(BaseModel):
+    """Book-level generation rules used to build dynamic prompts."""
+
+    novel_type: str = ""
+    platform: str = "番茄"
+    pace: str = "fast"
+    style: str = "爽文"
+    emotion_density: float = Field(0.65, ge=0.0, le=1.0)
+    dialogue_ratio: float = Field(0.55, ge=0.0, le=1.0)
+    environment_ratio: float = Field(0.08, ge=0.0, le=1.0)
+    inner_monologue_ratio: float = Field(0.18, ge=0.0, le=1.0)
+    conflict_ratio: float = Field(0.65, ge=0.0, le=1.0)
+    hook_density: float = Field(0.85, ge=0.0, le=1.0)
+    twist_frequency: int = Field(3, ge=1, le=20)
+    chapter_words: int = Field(2500, ge=800, le=8000)
+    plot_drive: list[str] = Field(default_factory=list)
+    forbidden: list[str] = Field(default_factory=list)
+    shuangdian: list[str] = Field(default_factory=list)
+    hook_types: list[str] = Field(default_factory=list)
+    rhythm_rules: list[str] = Field(default_factory=list)
+    version: str = "mvp-1"
+
+
+class ChapterCard(BaseModel):
+    """Per-chapter advancement card derived from outline + NovelConfig."""
+
+    core_event: str = ""
+    core_events: list[str] = Field(default_factory=list)
+    conflict: str = ""
+    shuangdian: str = ""
+    gain: str = ""
+    hook: str = ""
+    forbidden: list[str] = Field(default_factory=list)
+    rule_tags: list[str] = Field(default_factory=list)
+
+
+class PaceIssue(BaseModel):
+    severity: str = "warn"  # info | warn | block
+    category: str
+    message: str
+    suggestion: str = ""
+    span_hint: str = ""
+
+
+class PaceMetrics(BaseModel):
+    word_count: int = 0
+    action_hits: int = 0
+    conflict_hits: int = 0
+    hook_hits: int = 0
+    shuangdian_hits: int = 0
+    dialogue_ratio: float = 0.0
+    environment_ratio: float = 0.0
+    inner_monologue_ratio: float = 0.0
+    longest_flat_segment: int = 0
+    rule_score: float = 0.0
+
+
+class PaceReportOut(BaseModel):
+    chapter_id: UUID
+    issues: list[PaceIssue] = Field(default_factory=list)
+    metrics: PaceMetrics = Field(default_factory=PaceMetrics)
+    passed: bool = True
+    has_blocking: bool = False
+    auto_fixed: bool = False
+    repair_attempts: int = 0
+    content: str | None = None
+
+
+class BookRuleAnalyticsChapter(BaseModel):
+    chapter_id: UUID
+    order_index: int
+    title: str = ""
+    has_content: bool = False
+    checked: bool = False
+    pace_passed: bool = True
+    issue_count: int = 0
+    blocking_count: int = 0
+    warning_count: int = 0
+    rule_engine_version: str = ""
+
+
+class BookRuleAnalyticsOut(BaseModel):
+    book_id: UUID
+    chapter_count: int = 0
+    generated_count: int = 0
+    checked_count: int = 0
+    passed_count: int = 0
+    pass_rate: float = 0.0
+    issue_counts: dict[str, int] = Field(default_factory=dict)
+    severity_counts: dict[str, int] = Field(default_factory=dict)
+    unchecked_chapters: list[BookRuleAnalyticsChapter] = Field(default_factory=list)
+    version_mismatch_chapters: list[BookRuleAnalyticsChapter] = Field(default_factory=list)
+    chapters: list[BookRuleAnalyticsChapter] = Field(default_factory=list)
+
+
 # --- Chapters ---
 class ChapterOutlineSnapshot(BaseModel):
     core_events: list[str] = Field(default_factory=list)
@@ -96,6 +192,12 @@ class ChapterOutlineSnapshot(BaseModel):
     emotion_curve: list[str] = Field(default_factory=list)
     foreshadowing_ids: list[str] = Field(default_factory=list)
     target_words: int = 3000
+    conflict: str = ""
+    gain: str = ""
+    hook: str = ""
+    forbidden: list[str] = Field(default_factory=list)
+    rule_tags: list[str] = Field(default_factory=list)
+    chapter_card: ChapterCard = Field(default_factory=ChapterCard)
 
 
 class ChapterGenerationState(BaseModel):
@@ -113,6 +215,13 @@ class ChapterGenerationMeta(BaseModel):
     consistency_issues: list[dict[str, Any]] = Field(default_factory=list)
     consistency_checked_at: str | None = None
     consistency_auto_fixed: bool = False
+    pace_issues: list[PaceIssue] = Field(default_factory=list)
+    pace_metrics: PaceMetrics = Field(default_factory=PaceMetrics)
+    pace_passed: bool = True
+    pace_auto_fixed: bool = False
+    pace_checked_at: str | None = None
+    pace_repair_attempts: int = 0
+    rule_engine_version: str = ""
     last_regenerate_mode: str = ""
     last_user_feedback: str = ""
 
@@ -323,6 +432,11 @@ class ChapterGenerateResult(BaseModel):
     emotion_curve_actual: list[str] = Field(default_factory=list)
     consistency_issues: list[ConsistencyIssue] = Field(default_factory=list)
     consistency_auto_fixed: bool = False
+    pace_issues: list[PaceIssue] = Field(default_factory=list)
+    pace_metrics: PaceMetrics = Field(default_factory=PaceMetrics)
+    pace_passed: bool = True
+    pace_auto_fixed: bool = False
+    pace_repair_attempts: int = 0
 
 
 class ConsistencyReportOut(BaseModel):
@@ -355,6 +469,123 @@ class CharacterOut(BaseModel):
     golden_finger: str = ""
     weaknesses: str = ""
     relations: list[dict[str, Any]] = Field(default_factory=list)
+
+    model_config = {"from_attributes": True}
+
+
+# --- Character relationship graph ---
+class CharacterGraphNode(BaseModel):
+    id: str
+    name: str
+    character_id: UUID | None = None
+    aliases: list[str] = Field(default_factory=list)
+    identity: str = ""
+    camp: str = ""
+    roleLevel: str = "普通角色"
+    status: str = "存活"
+    firstAppear: int = 0
+    lastAppear: int = 0
+    emotion: str = ""
+    color: str = "#5B8FF9"
+    size: int = 40
+
+
+class CharacterGraphEdge(BaseModel):
+    id: str = ""
+    source: str
+    target: str
+    relation: str
+    relationType: str = "unknown"
+    strength: int = Field(5, ge=1, le=10)
+    bidirectional: bool = True
+    color: str = "#8c8c8c"
+    evidence: str = ""
+    locked: bool = False
+
+
+class RelationHistoryEntry(BaseModel):
+    chapter: int
+    relation: str
+    strength: int = 5
+    reason: str = ""
+
+
+class RelationHistory(BaseModel):
+    source: str
+    target: str
+    currentRelation: str
+    history: list[RelationHistoryEntry] = Field(default_factory=list)
+
+
+class CharacterGraphData(BaseModel):
+    chapter: int = 0
+    novelType: str = ""
+    layoutSuggestion: dict[str, Any] = Field(default_factory=dict)
+    nodes: list[CharacterGraphNode] = Field(default_factory=list)
+    edges: list[CharacterGraphEdge] = Field(default_factory=list)
+    relationHistories: list[RelationHistory] = Field(default_factory=list)
+    updatedRelations: list[dict[str, Any]] = Field(default_factory=list)
+    newCharacters: list[str] = Field(default_factory=list)
+    removedOrInactiveCharacters: list[dict[str, Any]] = Field(default_factory=list)
+    mainLoveLine: list[str] = Field(default_factory=list)
+    villainNetwork: list[str] = Field(default_factory=list)
+    campClusters: list[dict[str, Any]] = Field(default_factory=list)
+    conflicts: list[dict[str, Any]] = Field(default_factory=list)
+    pendingInferences: list[dict[str, Any]] = Field(default_factory=list)
+    timelineChanges: list[dict[str, Any]] = Field(default_factory=list)
+    characterDriftWarnings: list[dict[str, Any]] = Field(default_factory=list)
+    mermaid: str = ""
+    echarts: dict[str, Any] = Field(default_factory=dict)
+    reactFlow: dict[str, Any] = Field(default_factory=dict)
+    cytoscape: dict[str, Any] = Field(default_factory=dict)
+
+
+class CharacterGraphSnapshotOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID | None = None
+    chapter_order: int = 0
+    source: str = "seed"
+    created_at: datetime
+    graph: CharacterGraphData
+
+    model_config = {"from_attributes": True}
+
+
+class CharacterGraphSnapshotSummary(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID | None = None
+    chapter_order: int = 0
+    source: str = "seed"
+    created_at: datetime
+    node_count: int = 0
+    edge_count: int = 0
+
+
+class CharacterGraphCorrectionCreate(BaseModel):
+    source_name: str = Field(..., min_length=1, max_length=100)
+    target_name: str = Field(..., min_length=1, max_length=100)
+    relation: str = Field(..., min_length=1, max_length=100)
+    strength: int = Field(5, ge=1, le=10)
+    bidirectional: bool = True
+    relation_type: str = "unknown"
+    reason: str = ""
+    chapter_order: int | None = None
+
+
+class CharacterGraphCorrectionOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    source_name: str
+    target_name: str
+    relation: str
+    strength: int
+    bidirectional: bool
+    relation_type: str
+    reason: str
+    chapter_order: int | None = None
+    created_at: datetime
 
     model_config = {"from_attributes": True}
 

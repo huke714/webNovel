@@ -12,6 +12,11 @@ from app.services.book_export import html_to_plain
 from app.services.character_roster import ensure_story_cast
 from app.services.chapter_stage_context import build_slow_chapter_context
 from app.services.memory import MemoryService
+from app.services.novel_rule_engine import (
+    build_chapter_card,
+    format_rule_prompt_block,
+    get_novel_config,
+)
 from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.schemas import ChapterGenerateRequest, ChapterRegenerateRequest
 
@@ -22,7 +27,7 @@ CHAPTER_GENERATE_SYSTEM = (
 )
 
 CHAPTER_SLOW_SYSTEM = (
-    "你是职业番茄女频爽文作者，擅长高节奏宅斗复仇爽文。只输出合法 JSON。"
+    "你是职业网文作者，必须严格遵守用户消息中的 Novel Rule Engine 与 Chapter Card。只输出合法 JSON。"
     "写作要求：剧情推进、爽点密度、冲突密度优先；禁止慢热、文艺空描写、无意义情绪铺垫。"
     "必须包含 content 与 summary，不要输出 title 或章标题。"
     "content 内须以「【本章完】」收束。"
@@ -66,10 +71,13 @@ async def build_generation_prompt(
     characters = await load_characters(db, chapter.book_id)
     critical = ctx.critical
     outline = chapter.outline_snapshot or {}
+    book_r = await db.execute(select(Book).where(Book.id == chapter.book_id))
+    book = book_r.scalar_one()
+    novel_config = get_novel_config(book)
+    chapter_card = build_chapter_card(book, chapter, outline, config=novel_config)
+    rule_prompt_block = format_rule_prompt_block(novel_config, chapter_card)
 
     if req.mode == "slow_paced":
-        book_r = await db.execute(select(Book).where(Book.id == chapter.book_id))
-        book = book_r.scalar_one()
         slow_ctx = await build_slow_chapter_context(
             db,
             chapter,
@@ -80,6 +88,8 @@ async def build_generation_prompt(
             temp_guidance=req.temp_guidance,
             title_style=req.title_style,
         )
+        slow_ctx["rule_prompt_block"] = rule_prompt_block
+        slow_ctx["chapter_card"] = chapter_card.model_dump()
         prompt = render_template(
             PromptTemplate.CHAPTER_GENERATE_SLOW,
             **slow_ctx,
@@ -110,7 +120,12 @@ async def build_generation_prompt(
                 "core_events": outline.get("core_events", []),
                 "shuangdian_type": outline.get("shuangdian_type", ""),
                 "emotion_curve": outline.get("emotion_curve", []),
+                "conflict": outline.get("conflict", ""),
+                "gain": outline.get("gain", ""),
+                "hook": outline.get("hook", ""),
             },
+            rule_prompt_block=rule_prompt_block,
+            chapter_card=chapter_card.model_dump(),
             word_count_min=req.word_count_min,
             word_count_max=req.word_count_max,
             temp_guidance=req.temp_guidance,
@@ -149,6 +164,11 @@ async def build_regenerate_prompt(
     characters = await load_characters(db, chapter.book_id)
     critical = ctx.critical
     outline = chapter.outline_snapshot or {}
+    book_r = await db.execute(select(Book).where(Book.id == chapter.book_id))
+    book = book_r.scalar_one()
+    novel_config = get_novel_config(book)
+    chapter_card = build_chapter_card(book, chapter, outline, config=novel_config)
+    rule_prompt_block = format_rule_prompt_block(novel_config, chapter_card)
     prompt = render_template(
         PromptTemplate.CHAPTER_REGENERATE,
         mode=mode,
@@ -171,7 +191,12 @@ async def build_regenerate_prompt(
             "core_events": outline.get("core_events", []),
             "shuangdian_type": outline.get("shuangdian_type", ""),
             "emotion_curve": outline.get("emotion_curve", []),
+            "conflict": outline.get("conflict", ""),
+            "gain": outline.get("gain", ""),
+            "hook": outline.get("hook", ""),
         },
+        rule_prompt_block=rule_prompt_block,
+        chapter_card=chapter_card.model_dump(),
         word_count_min=req.word_count_min,
         word_count_max=req.word_count_max,
         temp_guidance=(req.temp_guidance or "").strip(),

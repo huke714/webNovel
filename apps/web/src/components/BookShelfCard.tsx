@@ -61,14 +61,14 @@ export function BookShelfCard({ book, onChanged }: Props) {
   };
 
   return (
-    <li className="card">
+    <li className="card book-card">
       <ActionStatusBar status={action.status} onDismiss={action.clear} />
       {editing ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+        <div className="form-stack">
           <textarea value={logline} onChange={(e) => setLogline(e.target.value)} placeholder="梗概" rows={2} />
           <GenrePicker genre={genre} onGenreChange={setGenre} logline={logline} title={title} disabled={busy} />
           <TitlePicker title={title} onTitleChange={setTitle} logline={logline} genre={genre} disabled={busy} />
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <div className="actions-row">
             <BusyButton type="button" className="btn btn-primary" onClick={save} disabled={busy} busy={activeBtn === "save"} busyLabel="保存中…">
               保存
             </BusyButton>
@@ -89,31 +89,23 @@ export function BookShelfCard({ book, onChanged }: Props) {
         </div>
       ) : (
         <>
-          <Link href={`/books/${book.id}?tab=write`}>
-            <h3>{book.title}</h3>
-            <p style={{ color: "var(--muted)", fontSize: "0.9rem", marginTop: "0.25rem" }}>
+          <Link href={`/books/${book.id}?tab=write`} className="book-card-main">
+            <h3 className="book-card-title">{book.title}</h3>
+            <p className="book-card-logline">
               {book.logline || "暂无梗概"}
             </p>
-            <span style={{ fontSize: "0.8rem", color: "var(--accent)" }}>{book.genre}</span>
+            <span className="book-card-genre">{book.genre}</span>
           </Link>
           <div
-            style={{
-              display: "flex",
-              gap: "0.5rem",
-              marginTop: "0.75rem",
-              flexWrap: "wrap",
-              borderTop: "1px solid var(--border)",
-              paddingTop: "0.75rem",
-            }}
+            className="book-card-actions"
             onClick={(e) => e.preventDefault()}
           >
-            <Link href={`/books/${book.id}?tab=outline`} className="btn btn-ghost" style={{ fontSize: "0.8rem" }}>
+            <Link href={`/books/${book.id}?tab=outline`} className="btn btn-ghost btn-sm">
               大纲
             </Link>
             <button
               type="button"
-              className="btn btn-ghost"
-              style={{ fontSize: "0.8rem" }}
+              className="btn btn-ghost btn-sm"
               disabled={busy}
               onClick={() => setEditing(true)}
             >
@@ -121,8 +113,7 @@ export function BookShelfCard({ book, onChanged }: Props) {
             </button>
             <BusyButton
               type="button"
-              className="btn btn-ghost"
-              style={{ fontSize: "0.8rem", color: "var(--danger)" }}
+              className="btn btn-ghost btn-sm btn-danger"
               disabled={busy}
               busy={activeBtn === "delete"}
               busyLabel="删除中…"

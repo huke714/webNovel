@@ -23,6 +23,15 @@ class PromptRegistryTest(unittest.TestCase):
             "chapter_generate.j2",
         )
 
+    def test_resolve_pace_fix_template(self) -> None:
+        self.assertEqual(resolve_template_name(PromptTemplate.PACE_FIX), "pace_fix.j2")
+
+    def test_resolve_character_graph_template(self) -> None:
+        self.assertEqual(
+            resolve_template_name(PromptTemplate.CHARACTER_GRAPH_UPDATE),
+            "character_graph_update.j2",
+        )
+
     def test_resolve_unknown_template_raises(self) -> None:
         with self.assertRaises(ValueError):
             resolve_template_name("unknown_template.j2")

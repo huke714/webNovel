@@ -17,6 +17,7 @@ from app.services.character_roster import (
 )
 from app.services.outline_revision import revise_outline_for_book
 from app.services.narrative_logic import ensure_narrative_logic, format_narrative_logic_text
+from app.services.novel_rule_engine import enrich_outline_with_chapter_card, get_novel_config
 from app.services.outline_chapter_sanitize import sanitize_chapter_outline as _sanitize_chapter_outline
 from app.services.outline_digest import (
     chapter_has_body as _chapter_has_body,
@@ -243,6 +244,9 @@ async def _persist_chapter_defs(
     *,
     arcs: list[ChapterArc] | None = None,
 ) -> int:
+    book_r = await db.execute(select(Book).where(Book.id == book_id))
+    book = book_r.scalar_one()
+    novel_config = get_novel_config(book)
     order = 0
     for vi, (vol_title, vol_chapters) in enumerate(_split_into_volumes(chapter_defs, arcs)):
         v = Volume(book_id=book_id, title=vol_title, order_index=vi)
@@ -256,12 +260,22 @@ async def _persist_chapter_defs(
                 volume_id=v.id,
                 order_index=order,
                 title=clean["title"] or f"第{order}章",
-                outline_snapshot={
+            )
+            ch.outline_snapshot = enrich_outline_with_chapter_card(
+                book,
+                ch,
+                {
                     "core_events": clean["core_events"],
                     "shuangdian_type": clean["shuangdian_type"],
                     "emotion_curve": clean["emotion_curve"],
                     "target_words": clean["target_words"],
+                    "conflict": clean["conflict"],
+                    "gain": clean["gain"],
+                    "hook": clean["hook"],
+                    "forbidden": clean["forbidden"],
+                    "rule_tags": clean["rule_tags"],
                 },
+                config=novel_config,
             )
             db.add(ch)
     await db.flush()

@@ -58,17 +58,17 @@ export default function DashboardPage() {
         }
       />
 
-      <div className="card" style={{ marginBottom: "2rem" }}>
-        <h2 style={{ fontSize: "1rem", marginBottom: "1rem" }}>新建书籍</h2>
+      <div className="card dashboard-create-card">
+        <h2 className="panel-title">新建书籍</h2>
+        <p className="panel-subtitle">从一句话梗概开始，系统会为新书生成规则配置、阶段大纲和章节卡。</p>
         <ActionStatusBar status={createAction.status} onDismiss={createAction.clear} />
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+        <div className="form-stack">
           <textarea placeholder="一句话梗概（先填梗概再生成书名/类型）" value={logline} onChange={(e) => setLogline(e.target.value)} rows={2} />
           <GenrePicker genre={genre} onGenreChange={setGenre} logline={logline} title={title} />
           <TitlePicker title={title} onTitleChange={setTitle} logline={logline} genre={genre} />
           <BusyButton
             className="btn btn-primary"
             onClick={createBook}
-            style={{ alignSelf: "flex-start" }}
             busy={createAction.status?.phase === "loading"}
             busyLabel="创建中…"
             disabled={createAction.status?.phase === "loading"}
@@ -83,7 +83,7 @@ export default function DashboardPage() {
       ) : books.length === 0 ? (
         <p style={{ color: "var(--muted)" }}>暂无书籍，创建第一本开始写作。</p>
       ) : (
-        <ul style={{ listStyle: "none", display: "grid", gap: "1rem" }}>
+        <ul className="books-grid">
           {books.map((b) => (
             <BookShelfCard key={b.id} book={b} onChanged={load} />
           ))}

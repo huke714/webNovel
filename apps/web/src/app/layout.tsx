@@ -4,6 +4,16 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "世界线编辑器 — 读不如写",
   description: "读不如写，动笔的你就是下一个江南！在无数可能的分叉里，书写属于你的故事线。",
+  icons: {
+    icon: "/icon.svg",
+    shortcut: "/icon.svg",
+    apple: "/icon.svg",
+  },
+  openGraph: {
+    title: "世界线编辑器 — 读不如写",
+    description: "读不如写，动笔的你就是下一个江南！在无数可能的分叉里，书写属于你的故事线。",
+    siteName: "世界线编辑器",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

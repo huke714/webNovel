@@ -1,13 +1,13 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import Book, Character, User
-from app.services.character_roster import ensure_story_cast
+from app.services.character_roster import clear_story_cast, ensure_story_cast
 from webnovel_shared.schemas import CharacterOut
 
 router = APIRouter(prefix="/books/{book_id}/characters", tags=["characters"])
@@ -19,6 +19,9 @@ async def list_characters(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    book_r = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user.id))
+    if not book_r.scalar_one_or_none():
+        raise HTTPException(404, "Book not found")
     result = await db.execute(select(Character).where(Character.book_id == book_id))
     return [
         CharacterOut(
@@ -47,8 +50,7 @@ async def bootstrap_characters(
     if not book_r.scalar_one_or_none():
         raise HTTPException(404, "Book not found")
     if replace:
-        await db.execute(delete(Character).where(Character.book_id == book_id))
-        await db.flush()
+        await clear_story_cast(db, book_id)
     chars = await ensure_story_cast(db, book_id)
     return [
         CharacterOut(

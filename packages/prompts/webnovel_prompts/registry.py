@@ -21,12 +21,14 @@ class PromptTemplate(str, Enum):
     OUTLINE_PEER_REVIEW = "outline_peer_review.j2"
     OUTLINE_REVISE = "outline_revise.j2"
     OUTLINE_REVISE_TAIL = "outline_revise_tail.j2"
+    PACE_FIX = "pace_fix.j2"
     POLISH = "polish.j2"
     QUALITY_EVAL = "quality_eval.j2"
     STYLE_EXTRACT = "style_extract.j2"
     TITLE_SUGGEST = "title_suggest.j2"
     TRAINING_DATA_GEN = "training_data_gen.j2"
     WORLD_GENERATE = "world_generate.j2"
+    CHARACTER_GRAPH_UPDATE = "character_graph_update.j2"
 
 
 KNOWN_PROMPT_TEMPLATES = frozenset(item.value for item in PromptTemplate)

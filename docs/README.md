@@ -1,6 +1,16 @@
-# 项目文档
+# 项目文档索引
 
 | 文档 | 说明 |
-|------|------|
-| [配置指南.md](./配置指南.md) | **本地环境与 AI 配置**（链接、`.env`、Docker、启动命令） |
-| [prompts/README.md](./prompts/README.md) | 提示词模板说明 |
+| --- | --- |
+| [../README.md](../README.md) | 项目总览、快速开始、核心功能 |
+| [../世界线编辑器.md](../世界线编辑器.md) | 项目介绍、Novel Rule Engine V2、创作流程与架构 |
+| [配置指南.md](./配置指南.md) | 本地环境、AI Key、模型路由、规则引擎配置与排错 |
+| [prompts/README.md](./prompts/README.md) | Prompt 模板与注册表说明 |
+| [../apps/api/tests/README.md](../apps/api/tests/README.md) | API 测试目录说明 |
+
+## 推荐阅读顺序
+
+1. 先读 [../README.md](../README.md)，了解项目能力和启动方式。
+2. 再读 [配置指南.md](./配置指南.md)，完成本地环境与 AI Key 配置。
+3. 需要理解产品设计时，阅读 [../世界线编辑器.md](../世界线编辑器.md)。
+4. 需要调整生成行为时，阅读 [prompts/README.md](./prompts/README.md) 并查看 `packages/prompts/webnovel_prompts/templates/`。

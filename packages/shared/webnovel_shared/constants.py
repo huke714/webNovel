@@ -15,6 +15,7 @@ class TaskType(StrEnum):
     WORLD_GENERATE = "world_generate"
     NARRATIVE_LOGIC_STUDY = "narrative_logic_study"
     CHARACTER_GENERATE = "character_generate"
+    CHARACTER_GRAPH = "character_graph"
     CONFLICT_IDEAS = "conflict_ideas"
     GENRE_SUGGEST = "genre_suggest"
     TITLE_SUGGEST = "title_suggest"

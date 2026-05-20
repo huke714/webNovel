@@ -40,19 +40,18 @@ export function TitlePicker({ title, onTitleChange, logline, genre, disabled }: 
   const busy = suggestAction.status?.phase === "loading" || disabled;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+    <div className="picker-stack">
+      <div className="title-picker-row">
         <input
           placeholder="书名"
           value={title}
           onChange={(e) => onTitleChange(e.target.value)}
           disabled={busy}
-          style={{ flex: 1, minWidth: 160 }}
+          className="title-picker-input"
         />
         <BusyButton
           type="button"
-          className="btn btn-ghost"
-          style={{ fontSize: "0.8rem", whiteSpace: "nowrap" }}
+          className="btn btn-ghost btn-sm"
           onClick={suggest}
           disabled={busy}
           busy={suggestAction.status?.phase === "loading"}
@@ -63,20 +62,13 @@ export function TitlePicker({ title, onTitleChange, logline, genre, disabled }: 
       </div>
       <ActionStatusBar status={suggestAction.status} onDismiss={suggestAction.clear} />
       {candidates.length > 0 && (
-        <ul style={{ margin: 0, padding: 0, listStyle: "none", fontSize: "0.85rem" }}>
+        <ul className="title-suggestion-list">
           {candidates.map((c) => {
             const active = title === c.title;
             return (
               <li
                 key={c.title}
-                style={{
-                  marginBottom: "0.35rem",
-                  padding: "0.4rem 0.5rem",
-                  borderRadius: 6,
-                  border: active ? "1px solid var(--accent)" : "1px solid var(--border)",
-                  background: active ? "rgba(var(--accent-rgb, 99, 102, 241), 0.1)" : "transparent",
-                  cursor: busy ? "default" : "pointer",
-                }}
+                className={`title-suggestion-item${active ? " is-active" : ""}${busy ? " is-disabled" : ""}`}
                 onClick={() => !busy && onTitleChange(c.title)}
                 role="button"
                 tabIndex={0}
@@ -87,8 +79,8 @@ export function TitlePicker({ title, onTitleChange, logline, genre, disabled }: 
                   }
                 }}
               >
-                <strong style={{ color: active ? "var(--accent)" : "var(--text)" }}>{c.title}</strong>
-                <span style={{ color: "var(--muted)", marginLeft: "0.35rem" }}>— {c.reason}</span>
+                <strong>{c.title}</strong>
+                <span>— {c.reason}</span>
                 {c.confidence > 0 && (
                   <span style={{ color: "var(--muted)", opacity: 0.7, marginLeft: "0.25rem" }}>
                     ({Math.round(c.confidence * 100)}%)

@@ -12,6 +12,7 @@ from app.routers import (
     auth,
     books,
     chapters,
+    character_graph,
     characters,
     export,
     feedback,
@@ -50,6 +51,7 @@ def create_app() -> FastAPI:
     app.include_router(books.router)
     app.include_router(chapters.router)
     app.include_router(characters.router)
+    app.include_router(character_graph.router)
     app.include_router(outlines.router)
     app.include_router(foreshadowing.router)
     app.include_router(admin.router)

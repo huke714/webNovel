@@ -11,6 +11,11 @@ type OutlineSnap = {
   shuangdian_type?: string;
   emotion_curve?: string[];
   target_words?: number;
+  conflict?: string;
+  gain?: string;
+  hook?: string;
+  forbidden?: string[];
+  rule_tags?: string[];
 };
 
 type Draft = {
@@ -19,6 +24,11 @@ type Draft = {
   shuangdian: string;
   emotionText: string;
   targetWords: string;
+  conflict: string;
+  gain: string;
+  hook: string;
+  forbiddenText: string;
+  ruleTagsText: string;
 };
 
 function draftFromChapter(ch: Chapter): Draft {
@@ -29,6 +39,11 @@ function draftFromChapter(ch: Chapter): Draft {
     shuangdian: s.shuangdian_type || "",
     emotionText: (s.emotion_curve || []).join("、"),
     targetWords: String(s.target_words ?? 3000),
+    conflict: s.conflict || "",
+    gain: s.gain || "",
+    hook: s.hook || "",
+    forbiddenText: (s.forbidden || []).join("\n"),
+    ruleTagsText: (s.rule_tags || []).join("、"),
   };
 }
 
@@ -44,6 +59,17 @@ function snapFromDraft(d: Draft): OutlineSnap {
       .map((x) => x.trim())
       .filter(Boolean),
     target_words: Math.max(500, Math.min(20000, Number(d.targetWords) || 3000)),
+    conflict: d.conflict.trim(),
+    gain: d.gain.trim(),
+    hook: d.hook.trim(),
+    forbidden: d.forbiddenText
+      .split(/[\n,，]/)
+      .map((x) => x.trim())
+      .filter(Boolean),
+    rule_tags: d.ruleTagsText
+      .split(/[、,，\n]/)
+      .map((x) => x.trim())
+      .filter(Boolean),
   };
 }
 
@@ -161,7 +187,7 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
     <div className="outline-catalog">
       <div className="outline-catalog-head">
         <p className="outline-catalog-summary">
-          共 {sorted.length} 章 · 已写正文 {generated} 章 · 可手动改标题、情节点与顺序
+          共 {sorted.length} 章 · 已写正文 {generated} 章 · 可编辑标题、情节点与章节推进卡
         </p>
         <BusyButton
           type="button"
@@ -189,7 +215,7 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
                   <div className="chapter-outline-row-main">
                     <span className="chapter-outline-row-title">{chapterLabel(ch)}</span>
                     <span className="chapter-outline-row-meta">
-                      {[snap.shuangdian_type, (snap.core_events || []).slice(0, 2).join("；")]
+                      {[snap.shuangdian_type, snap.conflict, snap.hook, (snap.core_events || []).slice(0, 2).join("；")]
                         .filter(Boolean)
                         .join(" · ") || "（未填大纲）"}
                     </span>
@@ -305,6 +331,68 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
                       />
                     </label>
                   </div>
+                  <div className="outline-catalog-field-row">
+                    <label className="outline-catalog-field">
+                      <span>本章冲突</span>
+                      <input
+                        type="text"
+                        value={draft?.conflict ?? ""}
+                        onChange={(e) =>
+                          setDraft((d) => (d ? { ...d, conflict: e.target.value } : d))
+                        }
+                        disabled={busyId === ch.id}
+                      />
+                    </label>
+                    <label className="outline-catalog-field">
+                      <span>本章收益</span>
+                      <input
+                        type="text"
+                        value={draft?.gain ?? ""}
+                        onChange={(e) =>
+                          setDraft((d) => (d ? { ...d, gain: e.target.value } : d))
+                        }
+                        disabled={busyId === ch.id}
+                      />
+                    </label>
+                    <label className="outline-catalog-field">
+                      <span>结尾钩子</span>
+                      <input
+                        type="text"
+                        value={draft?.hook ?? ""}
+                        onChange={(e) =>
+                          setDraft((d) => (d ? { ...d, hook: e.target.value } : d))
+                        }
+                        disabled={busyId === ch.id}
+                      />
+                    </label>
+                  </div>
+                  <div className="outline-catalog-field-row">
+                    <label className="outline-catalog-field">
+                      <span>本章禁止项（每行一条）</span>
+                      <textarea
+                        rows={3}
+                        value={draft?.forbiddenText ?? ""}
+                        onChange={(e) =>
+                          setDraft((d) => (d ? { ...d, forbiddenText: e.target.value } : d))
+                        }
+                        disabled={busyId === ch.id}
+                      />
+                    </label>
+                    <label className="outline-catalog-field">
+                      <span>规则标签（顿号分隔，如 twist_due、stage_climax_due）</span>
+                      <textarea
+                        rows={3}
+                        value={draft?.ruleTagsText ?? ""}
+                        onChange={(e) =>
+                          setDraft((d) => (d ? { ...d, ruleTagsText: e.target.value } : d))
+                        }
+                        disabled={busyId === ch.id}
+                      />
+                    </label>
+                  </div>
+                  <p style={{ margin: "0.25rem 0 0", fontSize: "0.72rem", color: "var(--muted)" }}>
+                    章节推进卡会注入正文生成，并参与规则引擎 V2 的节奏检查与一键修订。
+                  </p>
                   <div className="outline-catalog-form-actions">
                     <BusyButton
                       type="button"

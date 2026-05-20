@@ -17,6 +17,8 @@ from webnovel_shared.genres import BOOK_GENRES, normalize_genre
 from webnovel_shared.schemas import (
     BookCreate,
     BookOut,
+    BookRuleAnalyticsChapter,
+    BookRuleAnalyticsOut,
     BookUpdate,
     GenreCatalogOut,
     GenreItem,
@@ -25,6 +27,7 @@ from webnovel_shared.schemas import (
     TitleSuggestOut,
     TitleSuggestRequest,
     NarrativeLogicOut,
+    NovelConfig,
     StyleBootstrapRequest,
     StyleProfileOut,
     WorldSettingOut,
@@ -37,6 +40,12 @@ from app.services.book_export import (
 from app.services.genre_suggest import suggest_genre
 from app.services.title_suggest import suggest_titles
 from app.services.outline_manage import purge_book_for_delete
+from app.services.novel_rule_engine import (
+    RULE_ENGINE_VERSION,
+    auto_build_and_save_novel_config,
+    get_novel_config,
+    save_novel_config,
+)
 from app.services.narrative_logic import (
     ensure_narrative_logic,
     extract_reference_works,
@@ -214,6 +223,119 @@ async def update_book(
         setattr(book, field, value)
     await db.flush()
     return _book_out(book)
+
+
+@router.get("/{book_id}/novel-config", response_model=NovelConfig)
+async def get_book_novel_config(
+    book_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    return get_novel_config(book)
+
+
+@router.put("/{book_id}/novel-config", response_model=NovelConfig)
+async def update_book_novel_config(
+    book_id: uuid.UUID,
+    body: NovelConfig,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    config = save_novel_config(book, body)
+    await db.flush()
+    return config
+
+
+@router.post("/{book_id}/novel-config/auto-build", response_model=NovelConfig)
+async def auto_build_book_novel_config(
+    book_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    config = auto_build_and_save_novel_config(book)
+    await db.flush()
+    return config
+
+
+@router.get("/{book_id}/rule-analytics", response_model=BookRuleAnalyticsOut)
+async def get_book_rule_analytics(
+    book_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    result = await db.execute(
+        select(Chapter).where(Chapter.book_id == book.id).order_by(Chapter.order_index)
+    )
+    chapters = list(result.scalars().all())
+    rows: list[BookRuleAnalyticsChapter] = []
+    issue_counts: dict[str, int] = {}
+    severity_counts: dict[str, int] = {}
+    checked_count = 0
+    passed_count = 0
+    generated_count = 0
+    unchecked: list[BookRuleAnalyticsChapter] = []
+    mismatched: list[BookRuleAnalyticsChapter] = []
+
+    for ch in chapters:
+        meta = ch.generation_meta or {}
+        has_content = bool((ch.content or "").strip())
+        if has_content:
+            generated_count += 1
+        issues_raw = meta.get("pace_issues") if isinstance(meta, dict) else []
+        issues = [i for i in issues_raw if isinstance(i, dict)] if isinstance(issues_raw, list) else []
+        checked = bool(meta.get("rule_engine_version")) if isinstance(meta, dict) else False
+        if checked:
+            checked_count += 1
+        pace_passed = bool(meta.get("pace_passed", True)) if isinstance(meta, dict) else True
+        if checked and pace_passed:
+            passed_count += 1
+        blocking = 0
+        warning = 0
+        for issue in issues:
+            category = str(issue.get("category") or "unknown")
+            severity = str(issue.get("severity") or "warn")
+            issue_counts[category] = issue_counts.get(category, 0) + 1
+            severity_counts[severity] = severity_counts.get(severity, 0) + 1
+            if severity == "block":
+                blocking += 1
+            elif severity == "warn":
+                warning += 1
+        row = BookRuleAnalyticsChapter(
+            chapter_id=ch.id,
+            order_index=ch.order_index,
+            title=ch.title or f"第{ch.order_index}章",
+            has_content=has_content,
+            checked=checked,
+            pace_passed=pace_passed,
+            issue_count=len(issues),
+            blocking_count=blocking,
+            warning_count=warning,
+            rule_engine_version=str(meta.get("rule_engine_version") or "") if isinstance(meta, dict) else "",
+        )
+        rows.append(row)
+        if has_content and not checked:
+            unchecked.append(row)
+        if checked and row.rule_engine_version != RULE_ENGINE_VERSION:
+            mismatched.append(row)
+
+    pass_rate = passed_count / checked_count if checked_count else 0.0
+    return BookRuleAnalyticsOut(
+        book_id=book.id,
+        chapter_count=len(chapters),
+        generated_count=generated_count,
+        checked_count=checked_count,
+        passed_count=passed_count,
+        pass_rate=round(pass_rate, 3),
+        issue_counts=issue_counts,
+        severity_counts=severity_counts,
+        unchecked_chapters=unchecked,
+        version_mismatch_chapters=mismatched,
+        chapters=rows,
+    )
 
 
 @router.delete("/{book_id}", status_code=204)

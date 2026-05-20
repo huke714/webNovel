@@ -59,6 +59,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "primary": {"provider": "deepseek", "model": "deepseek-chat"},
             "fallback": None,
         },
+        TaskType.CHARACTER_GRAPH: {
+            "primary": {"provider": "deepseek", "model": "deepseek-chat"},
+            "fallback": None,
+        },
         TaskType.CONFLICT_IDEAS: {
             "primary": {"provider": "deepseek", "model": "deepseek-chat"},
             "fallback": None,

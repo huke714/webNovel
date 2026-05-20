@@ -14,6 +14,7 @@ from app.services.chapter_title import generate_chapter_title_from_content
 from app.services.consistency import ConsistencyService
 from app.services.generation_state import merge_generation_meta
 from app.services.memory import MemoryService
+from app.services.pace_service import PaceService
 from webnovel_model_router import ModelRouter
 from webnovel_shared.schemas import ChapterGenerateRequest, ChapterGenerateResult
 
@@ -69,6 +70,7 @@ async def apply_generation_result(
     model_id: str | None = None,
     prompt_hash: str | None = None,
     token_usage: dict | None = None,
+    slow_brake: bool = False,
 ) -> None:
     await memory.update_after_generation(
         book_id,
@@ -104,6 +106,31 @@ async def apply_generation_result(
     )
     result.consistency_issues = issues
     result.consistency_auto_fixed = auto_fixed
+    pace = PaceService(db, router)
+    try:
+        (
+            final_text,
+            pace_issues,
+            pace_metrics,
+            pace_auto_fixed,
+            pace_repair_attempts,
+        ) = await pace.check_fix_and_persist(
+            chapter,
+            book_id,
+            chapter_id,
+            final_text,
+            slow_brake=slow_brake,
+            auto_fix_blocking=True,
+        )
+        result.content = final_text
+        chapter.content = final_text
+        result.pace_issues = pace_issues
+        result.pace_metrics = pace_metrics
+        result.pace_passed = not any(i.severity == "block" for i in pace_issues)
+        result.pace_auto_fixed = pace_auto_fixed
+        result.pace_repair_attempts = pace_repair_attempts
+    except Exception as e:
+        logger.warning("pace check/fix failed chapter_id=%s: %s", chapter_id, e)
     if (chapter.content or "").strip():
         try:
             await sync_chapter_outline_from_content(

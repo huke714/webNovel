@@ -10,6 +10,8 @@ import type {
   ConsistencyIssue,
   ConsistencyReportOut,
   Foreshadowing,
+  PaceIssue,
+  PaceReportOut,
   PeerReviewReport,
   QualityReport,
 } from "@webnovel/shared";
@@ -31,6 +33,22 @@ const CATEGORY_LABEL: Record<string, string> = {
   character: "人物",
   relation: "关系",
   name: "姓名",
+};
+
+const PACE_CATEGORY_LABEL: Record<string, string> = {
+  empty_content: "空正文",
+  missing_progress: "缺少推进",
+  missing_conflict: "缺少冲突",
+  weak_hook: "钩子偏弱",
+  low_shuangdian_density: "爽点偏低",
+  low_dialogue_ratio: "对话偏低",
+  environment_overflow: "环境描写过多",
+  inner_monologue_overflow: "心理描写过多",
+  emotional_flatline: "情绪空转",
+  forbidden_hit: "命中禁用项",
+  missing_twist: "缺少反转",
+  missing_stage_climax: "缺少高潮",
+  missing_cycle_shuangdian: "周期爽点不足",
 };
 
 type ChapterClearResult = {
@@ -83,6 +101,7 @@ export function ChapterEditor({
   );
   const [polishBusyLevel, setPolishBusyLevel] = useState<string | null>(null);
   const [consistencyAction, setConsistencyAction] = useState<"save" | "check" | "fix" | null>(null);
+  const [paceAction, setPaceAction] = useState<"check" | "fix" | null>(null);
   const [qualityBusy, setQualityBusy] = useState(false);
   const [outlineSyncBusy, setOutlineSyncBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState<ExportFormat | null>(null);
@@ -197,6 +216,58 @@ export function ChapterEditor({
       }
     );
     setConsistencyAction(null);
+  };
+
+  const runPaceCheck = async () => {
+    const text = editor?.getText() || chapter.content || "";
+    if (!text.trim()) {
+      feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
+      return;
+    }
+    setPaceAction("check");
+    await feedback.run(
+      "正在按规则引擎校验节奏…",
+      async () => {
+        const report = await api.post<PaceReportOut>(`/chapters/${chapter.id}/pace-check`);
+        const updated = await reloadChapter(chapter.id);
+        applyChapter(updated);
+        return report.passed
+          ? `节奏检查通过，规则分 ${report.metrics.rule_score.toFixed(1)}`
+          : `发现 ${report.issues.length} 个节奏问题，可一键修节奏`;
+      }
+    );
+    setPaceAction(null);
+  };
+
+  const runPaceFix = async () => {
+    const text = editor?.getText() || chapter.content || "";
+    if (!text.trim()) {
+      feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
+      return;
+    }
+    setPaceAction("fix");
+    await feedback.run(
+      "正在根据规则引擎自动修订节奏…",
+      async () => {
+        const report = await api.post<PaceReportOut>(`/chapters/${chapter.id}/pace-fix`);
+        const updated = await reloadChapter(chapter.id);
+        applyChapter(updated, report.content || updated.content);
+        return report.passed
+          ? "节奏修订完成，检查已通过"
+          : `已修订，但仍有 ${report.issues.length} 个节奏问题需要手动处理`;
+      }
+    );
+    setPaceAction(null);
+  };
+
+  const fillPaceRegenerateFeedback = () => {
+    const suggestions = paceIssues
+      .map((issue) => issue.suggestion || issue.message)
+      .filter(Boolean)
+      .join("；");
+    if (!suggestions) return;
+    setRegenerateFeedback(`按规则引擎修正本章节奏：${suggestions}`);
+    feedback.setStatus({ phase: "success", message: "已把节奏建议填入重生成意见" });
   };
 
   const save = useCallback(async () => {
@@ -672,7 +743,13 @@ export function ChapterEditor({
     core_events?: string[];
     shuangdian_type?: string;
     emotion_curve?: string[];
+    conflict?: string;
+    gain?: string;
+    hook?: string;
   };
+  const paceIssues = Array.isArray(chapter.generation_meta?.pace_issues)
+    ? (chapter.generation_meta.pace_issues as PaceIssue[])
+    : [];
 
   const streamActive = generating;
   const polishBusy = polishBusyLevel !== null;
@@ -680,6 +757,7 @@ export function ChapterEditor({
   const busy =
     streamActive ||
     consistencyBusy ||
+    paceAction !== null ||
     polishBusy ||
     qualityBusy ||
     outlineSyncBusy ||
@@ -689,7 +767,8 @@ export function ChapterEditor({
     peerReviewBusy;
   const hasChapterContent = Boolean((editor?.getText() || chapter.content || "").trim());
   /** 生成中仍可使用、且不会触发中止的控件（如侧栏大纲同步） */
-  const sideBusy = consistencyBusy || polishBusy || qualityBusy;
+  const sideBusy = consistencyBusy || paceAction !== null || polishBusy || qualityBusy;
+  const paceMetrics = chapter.generation_meta?.pace_metrics;
 
   useEffect(() => {
     onGeneratingChange?.(generating);
@@ -698,14 +777,17 @@ export function ChapterEditor({
   return (
     <div>
       <ActionStatusBar status={feedback.status} onDismiss={feedback.clear} />
-      <div style={{ display: "grid", gridTemplateColumns: "220px 1fr 280px", gap: "1rem", minHeight: "80vh" }}>
+      <div className="chapter-workspace">
       <aside className="card chapter-sidebar" style={{ fontSize: "0.85rem" }}>
         <ChapterPriorRecap chapters={chapters} current={chapter} />
         <h3 className="chapter-outline-heading">本章参考（可选）</h3>
         <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginBottom: "0.35rem" }}>
-          写作以高节奏爽文正文为准；定稿后可「根据正文同步大纲」。
+          正文会优先参考本章推进卡；定稿后可「根据正文同步大纲」刷新卡片。
         </p>
         <p><strong>爽点</strong> {outline.shuangdian_type || "—"}</p>
+        <p style={{ marginTop: "0.5rem" }}><strong>冲突</strong> {outline.conflict || "—"}</p>
+        <p style={{ marginTop: "0.5rem" }}><strong>收益</strong> {outline.gain || "—"}</p>
+        <p style={{ marginTop: "0.5rem" }}><strong>钩子</strong> {outline.hook || "—"}</p>
         <p style={{ marginTop: "0.5rem" }}><strong>情绪</strong> {(outline.emotion_curve || []).join(" → ")}</p>
         <ul style={{ marginTop: "0.5rem", paddingLeft: "1rem" }}>
           {(outline.core_events || []).map((e, i) => (
@@ -735,12 +817,12 @@ export function ChapterEditor({
       </aside>
 
       <section>
-        <div className="card" style={{ marginBottom: "0.75rem", padding: "0.75rem", borderColor: "var(--accent-dim)" }}>
-          <div style={{ fontSize: "0.8rem", color: "var(--accent)", marginBottom: "0.5rem", fontWeight: 600 }}>
-            逐章写作（先正文 · 后标题）
+        <div className="card chapter-toolbar-card">
+          <div className="chapter-toolbar-title">
+            逐章写作（规则引擎 V2 · 先正文后标题）
           </div>
-          <p style={{ fontSize: "0.72rem", color: "var(--muted)", margin: "0 0 0.5rem" }}>
-            高节奏爽文约 1500–2000 字，强冲突强钩子；衔接上一章与当前阶段，完成后自动拟定章标题。
+          <p className="chapter-toolbar-desc">
+            按书籍规则配置与章节推进卡生成正文；系统会结合上一章、阶段目标、人物状态和伏笔，完成后自动拟定章标题。
           </p>
           <label
             style={{
@@ -758,12 +840,12 @@ export function ChapterEditor({
               onChange={(e) => setSlowBrake(e.target.checked)}
               disabled={streamActive}
             />
-            减速模式（几乎不推进剧情）
+            减速模式（临时放宽推进要求，用于氛围或角色陪伴章节）
           </label>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <input
               style={{ flex: 1, minWidth: 200 }}
-              placeholder="本章指引（如：当众打脸庶妹、结尾留对峙钩子）"
+              placeholder="本章临时指引（如：强化对峙、补足收益、结尾留身份反转钩子）"
               value={guidance}
               onChange={(e) => setGuidance(e.target.value)}
             />
@@ -793,15 +875,8 @@ export function ChapterEditor({
             </p>
           )}
         </div>
-        <div
-          className="card"
-          style={{
-            marginBottom: "0.75rem",
-            padding: "0.75rem",
-            borderColor: "var(--border)",
-          }}
-        >
-          <div style={{ fontSize: "0.8rem", color: "var(--muted)", marginBottom: "0.5rem", fontWeight: 600 }}>
+        <div className="card chapter-toolbar-card">
+          <div className="chapter-toolbar-title">
             重新生成 / 修正
           </div>
           <textarea
@@ -835,7 +910,7 @@ export function ChapterEditor({
             </BusyButton>
           </div>
           <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.4rem" }}>
-            「修正」在现有正文上按意见改；「全文重写」按大纲另写一版。完成后会自动校验连贯性并同步大纲。
+            「修正」在现有正文上按意见改；「全文重写」按章节卡另写一版。完成后会自动执行连贯性与节奏规则检查。
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap" }}>
@@ -893,8 +968,8 @@ export function ChapterEditor({
       </section>
 
       <aside className="card">
-        <h3 style={{ marginBottom: "0.5rem", color: "var(--accent)" }}>连贯性</h3>
-        <p style={{ fontSize: "0.75rem", color: "var(--muted)", marginBottom: "0.75rem" }}>
+        <h3 className="panel-title">连贯性</h3>
+        <p className="panel-subtitle">
           每章保存或 AI 生成后，对照世界观与前文摘要校验；严重问题将尝试自动修订。
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "1rem" }}>
@@ -961,7 +1036,113 @@ export function ChapterEditor({
           </ul>
         )}
 
-        <h3 style={{ marginTop: "1.25rem", marginBottom: "0.5rem", color: "var(--accent)" }}>多 AI 评审</h3>
+        <div className="chapter-side-section">
+        <h3 className="panel-title">规则引擎 V2</h3>
+        <p className="panel-subtitle">
+          检查正文是否兑现章节卡，包括推进、冲突、爽点、钩子、对话比例和禁用项。
+        </p>
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "0.75rem" }}>
+          <BusyButton
+            type="button"
+            className="btn btn-primary"
+            style={{ width: "100%" }}
+            onClick={runPaceCheck}
+            disabled={busy || !hasChapterContent}
+            busy={paceAction === "check"}
+            busyLabel="校验中…"
+          >
+            校验规则
+          </BusyButton>
+          <BusyButton
+            type="button"
+            className="btn btn-ghost"
+            style={{ width: "100%" }}
+            onClick={runPaceFix}
+            disabled={busy || !hasChapterContent || paceIssues.length === 0}
+            busy={paceAction === "fix"}
+            busyLabel="修订中…"
+          >
+            一键修规则问题
+          </BusyButton>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ width: "100%", fontSize: "0.75rem" }}
+            disabled={busy || paceIssues.length === 0}
+            onClick={fillPaceRegenerateFeedback}
+          >
+            将规则建议填入重生成意见
+          </button>
+        </div>
+        {chapter.generation_meta?.rule_engine_version ? (
+          <p
+            style={{
+              fontSize: "0.75rem",
+              color: chapter.generation_meta.pace_passed ? "var(--success)" : "var(--warn)",
+              marginBottom: "0.5rem",
+            }}
+          >
+            {chapter.generation_meta.pace_passed ? "规则检查通过" : "规则检查有待修正"}
+            {typeof chapter.generation_meta.pace_repair_attempts === "number" &&
+            chapter.generation_meta.pace_repair_attempts > 0
+              ? `，已修 ${chapter.generation_meta.pace_repair_attempts} 次`
+              : ""}
+            {chapter.generation_meta.rule_engine_version
+              ? ` · ${chapter.generation_meta.rule_engine_version}`
+              : ""}
+          </p>
+        ) : (
+          <p style={{ fontSize: "0.8rem", color: "var(--muted)" }}>暂无节奏检查记录</p>
+        )}
+        {chapter.generation_meta?.pace_auto_fixed && (
+          <p style={{ fontSize: "0.75rem", color: "var(--success)", marginBottom: "0.5rem" }}>
+            本章已执行过自动规则修订
+          </p>
+        )}
+        {paceMetrics && (
+          <div style={{ fontSize: "0.72rem", color: "var(--muted)", marginBottom: "0.75rem", lineHeight: 1.6 }}>
+            <div>规则分：{paceMetrics.rule_score?.toFixed?.(1) ?? paceMetrics.rule_score}</div>
+            <div>对话：{Math.round((paceMetrics.dialogue_ratio || 0) * 100)}% · 冲突：{paceMetrics.conflict_hits || 0} · 爽点：{paceMetrics.shuangdian_hits || 0}</div>
+            <div>钩子：{paceMetrics.hook_hits || 0} · 弱推进最长：{paceMetrics.longest_flat_segment || 0} 字</div>
+          </div>
+        )}
+        {paceIssues.length > 0 && (
+          <ul style={{ fontSize: "0.8rem", listStyle: "none", marginBottom: "1rem" }}>
+            {paceIssues.map((issue, idx) => (
+              <li
+                key={idx}
+                style={{
+                  marginBottom: "0.5rem",
+                  padding: "0.35rem 0",
+                  borderBottom: "1px solid var(--border)",
+                }}
+              >
+                <span
+                  style={{
+                    color: issue.severity === "block" ? "var(--danger)" : "var(--warn)",
+                    fontWeight: 600,
+                  }}
+                >
+                  [{issue.severity === "block" ? "严重" : "建议"}]
+                </span>{" "}
+                <span style={{ color: "var(--muted)" }}>
+                  {PACE_CATEGORY_LABEL[issue.category] || issue.category}
+                </span>
+                <div style={{ marginTop: "0.2rem" }}>{issue.message}</div>
+                {issue.suggestion ? (
+                  <div style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.15rem" }}>
+                    建议：{issue.suggestion}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        </div>
+
+        <div className="chapter-side-section">
+        <h3 className="panel-title">多 AI 评审</h3>
         <PeerReviewPanel
           report={peerReview}
           busy={peerReviewBusy}
@@ -969,7 +1150,10 @@ export function ChapterEditor({
           onRun={runPeerReview}
         />
 
-        <h3 style={{ marginTop: "1.25rem", marginBottom: "0.75rem" }}>质量报告</h3>
+        </div>
+
+        <div className="chapter-side-section">
+        <h3 className="panel-title">质量报告</h3>
         <BusyButton
           type="button"
           className="btn btn-ghost"
@@ -998,6 +1182,7 @@ export function ChapterEditor({
             )}
           </>
         )}
+        </div>
       </aside>
       </div>
     </div>

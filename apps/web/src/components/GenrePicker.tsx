@@ -40,13 +40,12 @@ export function GenrePicker({ genre, onGenreChange, logline, title = "", disable
   const busy = suggestAction.status?.phase === "loading" || disabled;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
-        <label style={{ fontSize: "0.85rem", color: "var(--muted)" }}>故事类型</label>
+    <div className="picker-stack">
+      <div className="picker-head">
+        <label className="field-label">故事类型</label>
         <BusyButton
           type="button"
-          className="btn btn-ghost"
-          style={{ fontSize: "0.8rem", padding: "0.25rem 0.6rem" }}
+          className="btn btn-ghost btn-sm"
           onClick={suggest}
           disabled={busy}
           busy={suggestAction.status?.phase === "loading"}
@@ -72,15 +71,7 @@ export function GenrePicker({ genre, onGenreChange, logline, title = "", disable
               aria-selected={active}
               title={g.description}
               disabled={busy}
-              className="btn"
-              style={{
-                fontSize: "0.8rem",
-                padding: "0.2rem 0.55rem",
-                borderRadius: "999px",
-                border: active ? "1px solid var(--accent)" : "1px solid var(--border)",
-                background: active ? "rgba(var(--accent-rgb, 99, 102, 241), 0.15)" : "transparent",
-                color: active ? "var(--accent)" : "var(--text)",
-              }}
+              className={`chip${active ? " is-active" : ""}`}
               onClick={() => onGenreChange(g.label)}
             >
               {g.label}
@@ -90,13 +81,12 @@ export function GenrePicker({ genre, onGenreChange, logline, title = "", disable
         </div>
       </CompactScrollPanel>
       {candidates.length > 0 && (
-        <ul style={{ margin: 0, padding: "0.5rem 0 0", listStyle: "none", fontSize: "0.8rem", color: "var(--muted)" }}>
+        <ul className="suggestion-list">
           {candidates.map((c) => (
-            <li key={c.genre} style={{ marginBottom: "0.25rem" }}>
+            <li key={c.genre}>
               <button
                 type="button"
-                className="btn btn-ghost"
-                style={{ fontSize: "0.8rem", padding: 0, textDecoration: genre === c.genre ? "underline" : "none" }}
+                className={`suggestion-link${genre === c.genre ? " is-active" : ""}`}
                 disabled={busy}
                 onClick={() => onGenreChange(c.genre)}
               >

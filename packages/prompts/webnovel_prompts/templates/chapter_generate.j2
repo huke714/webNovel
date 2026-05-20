@@ -50,6 +50,8 @@
 ## 风格约束
 {{ style_constraints }}
 
+{{ rule_prompt_block }}
+
 ## 必须遵守的临界信息（不可违背）
 ### 活跃伏笔
 {% for f in active_foreshadowing %}
@@ -85,6 +87,9 @@
 - 核心事件：{% for e in outline.core_events %}{{ e }}；{% endfor %}
 - 爽点类型：{{ outline.shuangdian_type }}
 - 情绪曲线：{{ outline.emotion_curve | join(' → ') }}
+- 冲突：{{ outline.conflict or chapter_card.conflict }}
+- 收益：{{ outline.gain or chapter_card.gain }}
+- 结尾钩子：{{ outline.hook or chapter_card.hook }}
 - 目标字数：{{ word_count_min }}-{{ word_count_max }}字
 {% if temp_guidance %}
 ## 作者临时指引（高优先级）

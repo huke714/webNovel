@@ -26,6 +26,13 @@ def merge_generation_meta(
     consistency_auto_fixed: bool | None = None,
     consistency_issues: list[dict[str, Any]] | None = None,
     consistency_checked_at: str | None = None,
+    pace_issues: list[dict[str, Any]] | None = None,
+    pace_metrics: dict[str, Any] | None = None,
+    pace_passed: bool | None = None,
+    pace_auto_fixed: bool | None = None,
+    pace_checked_at: str | None = None,
+    pace_repair_attempts: int | None = None,
+    rule_engine_version: str | None = None,
     last_regenerate_mode: str | None = None,
     last_user_feedback: str | None = None,
 ) -> dict[str, Any]:
@@ -41,8 +48,9 @@ def merge_generation_meta(
         or run_status is not None
         or last_error is not None
         or consistency_checked_at is not None
+        or pace_checked_at is not None
     ):
-        meta.state.updated_at = consistency_checked_at or now_iso()
+        meta.state.updated_at = consistency_checked_at or pace_checked_at or now_iso()
     if model_id is not None:
         meta.model_id = model_id
     if prompt_hash is not None:
@@ -55,6 +63,20 @@ def merge_generation_meta(
         meta.consistency_issues = consistency_issues
     if consistency_checked_at is not None:
         meta.consistency_checked_at = consistency_checked_at
+    if pace_issues is not None:
+        meta.pace_issues = pace_issues
+    if pace_metrics is not None:
+        meta.pace_metrics = pace_metrics
+    if pace_passed is not None:
+        meta.pace_passed = pace_passed
+    if pace_auto_fixed is not None:
+        meta.pace_auto_fixed = pace_auto_fixed
+    if pace_checked_at is not None:
+        meta.pace_checked_at = pace_checked_at
+    if pace_repair_attempts is not None:
+        meta.pace_repair_attempts = pace_repair_attempts
+    if rule_engine_version is not None:
+        meta.rule_engine_version = rule_engine_version
     if last_regenerate_mode is not None:
         meta.last_regenerate_mode = last_regenerate_mode
     if last_user_feedback is not None:

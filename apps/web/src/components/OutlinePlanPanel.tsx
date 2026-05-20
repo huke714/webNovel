@@ -176,7 +176,7 @@ export function OutlinePlanPanel({
         </ol>
       ) : (
         <p style={{ fontSize: "0.75rem", color: "var(--muted)", margin: 0 }}>
-          填写章节数后拆分阶段（仅规划节奏与情节点，不生成 AI 目录）。再点「创建章节占位」，到「写作」页逐章写正文、后定标题。
+          填写章节数后先拆分阶段，再创建章节占位与推进卡。正文生成会按规则引擎 V2、章节卡和上下文记忆逐章执行。
         </p>
       )}
     </div>

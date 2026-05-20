@@ -23,6 +23,7 @@ from app.models import (
     Volume,
     WorldSetting,
 )
+from app.services.novel_rule_engine import enrich_outline_with_chapter_card, get_novel_config
 
 
 async def _detach_chapter_references(db: AsyncSession, chapter_ids: list[uuid.UUID]) -> None:
@@ -163,17 +164,24 @@ async def create_starter_chapter(db: AsyncSession, book_id: uuid.UUID) -> Chapte
     vol = Volume(book_id=book_id, title="第一卷", order_index=0)
     db.add(vol)
     await db.flush()
+    book_r = await db.execute(select(Book).where(Book.id == book_id))
+    book = book_r.scalar_one()
     ch = Chapter(
         book_id=book_id,
         volume_id=vol.id,
         order_index=1,
         title="第一章",
-        outline_snapshot={
+    )
+    ch.outline_snapshot = enrich_outline_with_chapter_card(
+        book,
+        ch,
+        {
             "core_events": ["开篇引入主角"],
             "shuangdian_type": "实力展示",
             "emotion_curve": ["压抑", "爆发"],
             "target_words": 3000,
         },
+        config=get_novel_config(book),
     )
     db.add(ch)
     await db.flush()
@@ -225,23 +233,29 @@ async def ensure_chapter_placeholders(
     if current >= target_count:
         return current
     max_order = max((c.order_index for c in existing), default=0)
-    empty_outline = {
-        "core_events": [],
-        "shuangdian_type": "",
-        "emotion_curve": [],
-        "target_words": 2000,
-    }
+    book_r = await db.execute(select(Book).where(Book.id == book_id))
+    book = book_r.scalar_one()
+    config = get_novel_config(book)
     for i in range(current + 1, target_count + 1):
         max_order += 1
-        db.add(
-            Chapter(
-                book_id=book_id,
-                volume_id=vol.id,
-                order_index=max_order,
-                title=f"第{max_order}章",
-                outline_snapshot=empty_outline,
-            )
+        ch = Chapter(
+            book_id=book_id,
+            volume_id=vol.id,
+            order_index=max_order,
+            title=f"第{max_order}章",
         )
+        ch.outline_snapshot = enrich_outline_with_chapter_card(
+            book,
+            ch,
+            {
+                "core_events": [],
+                "shuangdian_type": "",
+                "emotion_curve": [],
+                "target_words": 2000,
+            },
+            config=config,
+        )
+        db.add(ch)
     await db.flush()
     return target_count
 
@@ -275,17 +289,24 @@ async def add_manual_chapter(
                 ch.order_index += 1
 
     clean_title = (title or "").strip() or f"第{new_order}章"
+    book_r = await db.execute(select(Book).where(Book.id == book_id))
+    book = book_r.scalar_one()
     ch = Chapter(
         book_id=book_id,
         volume_id=vol.id,
         order_index=new_order,
         title=clean_title,
-        outline_snapshot={
+    )
+    ch.outline_snapshot = enrich_outline_with_chapter_card(
+        book,
+        ch,
+        {
             "core_events": [],
             "shuangdian_type": "",
             "emotion_curve": [],
             "target_words": 3000,
         },
+        config=get_novel_config(book),
     )
     db.add(ch)
     await db.flush()

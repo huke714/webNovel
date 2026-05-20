@@ -4,7 +4,7 @@ import Link from "next/link";
 import { AppTopBar } from "@/components/AppTopBar";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import type { Book, Chapter, Foreshadowing } from "@webnovel/shared";
+import type { Book, BookRuleAnalyticsOut, Chapter, Foreshadowing, NovelConfig } from "@webnovel/shared";
 import { api } from "@/lib/api";
 import { ChapterEditor } from "@/components/ChapterEditor";
 import { AiHub } from "@/components/AiHub";
@@ -14,10 +14,26 @@ import { ChapterNavigator } from "@/components/ChapterNavigator";
 import { OutlineCatalogEditor } from "@/components/OutlineCatalogEditor";
 import { OutlinePlanPanel, type OutlinePlan } from "@/components/OutlinePlanPanel";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
+import { CharacterGraphPanel } from "@/components/CharacterGraphPanel";
 
-type Tab = "ai" | "write" | "outline" | "world" | "foreshadowing" | "settings";
+type Tab = "ai" | "write" | "outline" | "world" | "characters" | "foreshadowing" | "settings";
 
-const TAB_KEYS: Tab[] = ["ai", "write", "outline", "world", "foreshadowing", "settings"];
+const TAB_KEYS: Tab[] = ["ai", "write", "outline", "world", "characters", "foreshadowing", "settings"];
+const PACE_CATEGORY_LABEL: Record<string, string> = {
+  empty_content: "空正文",
+  missing_progress: "缺少推进",
+  missing_conflict: "缺少冲突",
+  weak_hook: "钩子偏弱",
+  low_shuangdian_density: "爽点偏低",
+  low_dialogue_ratio: "对话偏低",
+  environment_overflow: "环境描写过多",
+  inner_monologue_overflow: "心理描写过多",
+  emotional_flatline: "情绪空转",
+  forbidden_hit: "命中禁用项",
+  missing_twist: "缺少反转",
+  missing_stage_climax: "缺少阶段高潮",
+  missing_cycle_shuangdian: "周期爽点不足",
+};
 
 export default function BookWorkspacePage() {
   const { id } = useParams<{ id: string }>();
@@ -184,11 +200,11 @@ export default function BookWorkspacePage() {
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <AppTopBar sticky backHref="/dashboard" backLabel="书架" title={book.title}>
-        <nav style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-          {(["write", "outline", "world", "foreshadowing", "ai", "settings"] as Tab[]).map((t) => (
+        <nav className="workspace-tabs" aria-label="书籍工作台导航">
+          {(["write", "outline", "world", "characters", "foreshadowing", "ai", "settings"] as Tab[]).map((t) => (
             <button
               key={t}
-              className={`btn ${tab === t ? "btn-primary" : "btn-ghost"}`}
+              className={`workspace-tab${tab === t ? " is-active" : ""}`}
               onClick={() => setTabAndUrl(t)}
             >
               {
@@ -197,6 +213,7 @@ export default function BookWorkspacePage() {
                   write: "写作",
                   outline: "大纲",
                   world: "世界观",
+                  characters: "人物图谱",
                   foreshadowing: "伏笔",
                   settings: "设置",
                 }[t]
@@ -270,9 +287,9 @@ export default function BookWorkspacePage() {
           <div>
             <NarrativeLogicPanel bookId={id} onStudied={() => void load()} />
             <section className="card" style={{ marginBottom: "1rem" }}>
-              <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem", color: "var(--accent)" }}>阶段与章节</h3>
-              <p style={{ margin: "0 0 1rem", fontSize: "0.85rem", color: "var(--muted)" }}>
-                流程：学习同类佳作 → 生成世界观 → 拆分阶段 → 创建章节占位 → 到「写作」页逐章写正文（先正文后标题）。不在此一次性生成全书目录。
+              <h3 className="panel-title">阶段与章节</h3>
+              <p className="panel-subtitle">
+                流程：配置规则引擎 → 学习叙事逻辑 → 拆分阶段 → 创建章节卡 → 到「写作」页逐章生成正文，并进行节奏检查与修正。
               </p>
             <div
               style={{
@@ -283,7 +300,7 @@ export default function BookWorkspacePage() {
                 marginBottom: "1rem",
               }}
             >
-              <label style={{ fontSize: "0.9rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <label className="inline-field">
                 目标章节数
                 <input
                   type="number"
@@ -297,7 +314,7 @@ export default function BookWorkspacePage() {
                 />
               </label>
             </div>
-              <label style={{ display: "block", fontSize: "0.8rem", color: "var(--muted)", marginBottom: "0.35rem" }}>
+              <label className="field-label">
                 创作指引（可选）
               </label>
               <textarea
@@ -322,6 +339,16 @@ export default function BookWorkspacePage() {
               />
             </section>
 
+            <BookRuleAnalyticsPanel
+              bookId={id}
+              onOpenChapter={(orderIndex) => {
+                const target = chapters.find((ch) => ch.order_index === orderIndex);
+                if (target) {
+                  setActiveChapter(target);
+                  setTabAndUrl("write");
+                }
+              }}
+            />
 
             <OutlineCatalogEditor
               bookId={id}
@@ -359,7 +386,7 @@ export default function BookWorkspacePage() {
         {tab === "world" && (
           <div>
             <p style={{ fontSize: "0.85rem", color: "var(--muted)", marginBottom: "0.75rem" }}>
-              叙事逻辑观请在大纲页建立；生成世界观后可到「大纲」页拆分阶段、创建章节占位，再到「写作」页逐章创作。
+              世界观提供人物、势力与规则基础；规则引擎 V2 会在章节生成时结合世界观、章节卡和记忆上下文控制正文。
             </p>
             <div className="card">
             <BusyButton
@@ -374,6 +401,17 @@ export default function BookWorkspacePage() {
             <WorldPanel bookId={id} />
             </div>
           </div>
+        )}
+
+        {tab === "characters" && (
+          <CharacterGraphPanel
+            bookId={id}
+            chapters={chapters}
+            activeChapter={activeChapter}
+            disabled={actionBusy}
+            activeBtn={activeBtn}
+            runBtn={runBtn}
+          />
         )}
 
         {tab === "foreshadowing" && (
@@ -396,7 +434,8 @@ export default function BookWorkspacePage() {
         )}
 
         {tab === "settings" && (
-          <div className="card" style={{ display: "flex", flexDirection: "column", gap: "0.75rem", maxWidth: 480 }}>
+          <div style={{ display: "grid", gap: "1rem", maxWidth: 760 }}>
+          <div className="card" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
             <p style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
               若出现主角名混乱、关系错乱、场景重复，请先「同步人物表」，再对已有章节执行「保存并校验」或「一键修订」。
             </p>
@@ -428,6 +467,8 @@ export default function BookWorkspacePage() {
               从书架删除本书
             </BusyButton>
           </div>
+          <NovelRuleConfigPanel bookId={id} onSaved={load} />
+          </div>
         )}
       </main>
     </div>
@@ -444,5 +485,299 @@ function WorldPanel({ bookId }: { bookId: string }) {
     <pre style={{ marginTop: "1rem", fontSize: "0.85rem", whiteSpace: "pre-wrap" }}>
       {JSON.stringify(world, null, 2)}
     </pre>
+  );
+}
+
+function BookRuleAnalyticsPanel({
+  bookId,
+  onOpenChapter,
+}: {
+  bookId: string;
+  onOpenChapter: (orderIndex: number) => void;
+}) {
+  const [analytics, setAnalytics] = useState<BookRuleAnalyticsOut | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const loadAnalytics = async () => {
+    setBusy(true);
+    try {
+      const data = await api.get<BookRuleAnalyticsOut>(`/books/${bookId}/rule-analytics`);
+      setAnalytics(data);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAnalytics();
+  }, [bookId]);
+
+  if (!analytics) {
+    return (
+      <section className="card" style={{ marginBottom: "1rem" }}>
+        <p style={{ color: "var(--muted)", margin: 0 }}>正在加载规则引擎分析…</p>
+      </section>
+    );
+  }
+
+  const topIssues = Object.entries(analytics.issue_counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  const attention = analytics.chapters.filter((ch) => ch.has_content && (!ch.checked || !ch.pace_passed));
+
+  return (
+    <section className="card" style={{ marginBottom: "1rem" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", alignItems: "center" }}>
+        <div>
+          <h3 className="panel-title">规则引擎 V2 分析</h3>
+          <p className="panel-subtitle" style={{ marginBottom: 0 }}>
+            已写 {analytics.generated_count} 章 · 已检查 {analytics.checked_count} 章 · 通过率 {Math.round(analytics.pass_rate * 100)}%
+          </p>
+        </div>
+        <BusyButton className="btn btn-ghost" busy={busy} busyLabel="刷新中…" onClick={loadAnalytics}>
+          刷新
+        </BusyButton>
+      </div>
+      <div className="metric-grid" style={{ marginTop: "0.75rem" }}>
+        <MetricCard label="通过章节" value={`${analytics.passed_count}/${analytics.checked_count || 0}`} />
+        <MetricCard label="严重问题" value={analytics.severity_counts.block || 0} />
+        <MetricCard label="建议问题" value={analytics.severity_counts.warn || 0} />
+        <MetricCard label="未检查" value={analytics.unchecked_chapters.length} />
+      </div>
+      {topIssues.length > 0 && (
+        <p style={{ marginTop: "0.75rem", fontSize: "0.82rem", color: "var(--muted)" }}>
+          高频问题：{topIssues.map(([k, v]) => `${PACE_CATEGORY_LABEL[k] || k} ${v}`).join("；")}
+        </p>
+      )}
+      {analytics.version_mismatch_chapters.length > 0 && (
+        <p style={{ marginTop: "0.5rem", fontSize: "0.8rem", color: "var(--warn)" }}>
+          {analytics.version_mismatch_chapters.length} 章使用旧规则版本检查，建议重新执行「校验节奏」。
+        </p>
+      )}
+      {attention.length > 0 && (
+        <div style={{ marginTop: "0.75rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          {attention.slice(0, 12).map((ch) => (
+            <button
+              key={ch.chapter_id}
+              type="button"
+              className="btn btn-ghost"
+              style={{ fontSize: "0.75rem" }}
+              onClick={() => onOpenChapter(ch.order_index)}
+            >
+              第{ch.order_index}章 {ch.checked ? `${ch.blocking_count}严重` : "未检查"}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MetricCard({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="metric-card">
+      <div className="metric-card-label">{label}</div>
+      <div className="metric-card-value">{value}</div>
+    </div>
+  );
+}
+
+function NovelRuleConfigPanel({ bookId, onSaved }: { bookId: string; onSaved: () => void }) {
+  const [config, setConfig] = useState<NovelConfig | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    api.get<NovelConfig>(`/books/${bookId}/novel-config`).then(setConfig);
+  }, [bookId]);
+
+  const update = <K extends keyof NovelConfig>(key: K, value: NovelConfig[K]) => {
+    setConfig((prev) => (prev ? { ...prev, [key]: value } : prev));
+  };
+
+  const updateList = (key: keyof NovelConfig, value: string) => {
+    const list = value
+      .split(/[\n,，]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    setConfig((prev) => (prev ? ({ ...prev, [key]: list } as NovelConfig) : prev));
+  };
+
+  const autoBuild = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      const next = await api.post<NovelConfig>(`/books/${bookId}/novel-config/auto-build`);
+      setConfig(next);
+      setMessage("已根据题材自动生成规则配置");
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (!config) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const next = await api.put<NovelConfig>(`/books/${bookId}/novel-config`, config);
+      setConfig(next);
+      setMessage("规则配置已保存");
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!config) {
+    return <div className="card"><p style={{ color: "var(--muted)" }}>正在加载小说规则引擎 V2 配置…</p></div>;
+  }
+
+  return (
+    <div className="card" style={{ display: "grid", gap: "0.75rem" }}>
+      <div>
+        <h3 className="panel-title">小说规则引擎 V2</h3>
+        <p className="panel-subtitle" style={{ marginBottom: 0 }}>
+          按题材和平台控制章节卡、动态 Prompt、节奏检查与一键修节奏。修改后建议重新检查已写章节。
+        </p>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "0.75rem" }}>
+        <LabeledInput label="小说类型" value={config.novel_type} onChange={(v) => update("novel_type", v)} disabled={busy} />
+        <LabeledInput label="平台" value={config.platform} onChange={(v) => update("platform", v)} disabled={busy} />
+        <label style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+          节奏模式
+          <select
+            value={config.pace}
+            disabled={busy}
+            onChange={(e) => update("pace", e.target.value)}
+            style={{ width: "100%", marginTop: "0.25rem" }}
+          >
+            <option value="fast">快速：高冲突、高钩子</option>
+            <option value="medium">中速：允许铺垫但保持主线推进</option>
+            <option value="slow">慢速：偏角色陪伴和氛围</option>
+          </select>
+        </label>
+        <LabeledInput label="风格" value={config.style} onChange={(v) => update("style", v)} disabled={busy} />
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "0.75rem" }}>
+        <NumberInput label="情绪密度" value={config.emotion_density} onChange={(v) => update("emotion_density", v)} disabled={busy} />
+        <NumberInput label="对话比例" value={config.dialogue_ratio} onChange={(v) => update("dialogue_ratio", v)} disabled={busy} />
+        <NumberInput label="环境上限" value={config.environment_ratio} onChange={(v) => update("environment_ratio", v)} disabled={busy} />
+        <NumberInput label="心理上限" value={config.inner_monologue_ratio} onChange={(v) => update("inner_monologue_ratio", v)} disabled={busy} />
+        <NumberInput label="冲突密度" value={config.conflict_ratio} onChange={(v) => update("conflict_ratio", v)} disabled={busy} />
+        <NumberInput label="钩子密度" value={config.hook_density} onChange={(v) => update("hook_density", v)} disabled={busy} />
+        <label style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+          反转周期
+          <input
+            type="number"
+            min={1}
+            max={20}
+            value={config.twist_frequency}
+            disabled={busy}
+            onChange={(e) => update("twist_frequency", Number(e.target.value))}
+            style={{ width: "100%", marginTop: "0.25rem" }}
+          />
+        </label>
+        <label style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+          目标章字数
+          <input
+            type="number"
+            min={800}
+            max={8000}
+            value={config.chapter_words}
+            disabled={busy}
+            onChange={(e) => update("chapter_words", Number(e.target.value))}
+            style={{ width: "100%", marginTop: "0.25rem" }}
+          />
+        </label>
+      </div>
+      <RuleListField label="剧情驱动" value={config.plot_drive} disabled={busy} onChange={(v) => updateList("plot_drive", v)} />
+      <RuleListField label="爽点模型" value={config.shuangdian} disabled={busy} onChange={(v) => updateList("shuangdian", v)} />
+      <RuleListField label="钩子类型" value={config.hook_types} disabled={busy} onChange={(v) => updateList("hook_types", v)} />
+      <RuleListField label="禁止项" value={config.forbidden} disabled={busy} onChange={(v) => updateList("forbidden", v)} />
+      <RuleListField label="节奏规则" value={config.rhythm_rules} disabled={busy} onChange={(v) => updateList("rhythm_rules", v)} />
+      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+        <BusyButton className="btn btn-primary" busy={busy} busyLabel="处理中…" disabled={busy} onClick={save}>
+          保存规则配置
+        </BusyButton>
+        <BusyButton className="btn btn-ghost" busy={busy} busyLabel="生成中…" disabled={busy} onClick={autoBuild}>
+          根据题材自动生成
+        </BusyButton>
+        {message && <span style={{ fontSize: "0.8rem", color: "var(--success)" }}>{message}</span>}
+      </div>
+    </div>
+  );
+}
+
+function LabeledInput({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+      {label}
+      <input value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} style={{ width: "100%", marginTop: "0.25rem" }} />
+    </label>
+  );
+}
+
+function NumberInput({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+      {label}
+      <input
+        type="number"
+        min={0}
+        max={1}
+        step={0.05}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+        style={{ width: "100%", marginTop: "0.25rem" }}
+      />
+    </label>
+  );
+}
+
+function RuleListField({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string[];
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+      {label}
+      <textarea
+        rows={3}
+        value={value.join("\n")}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ width: "100%", marginTop: "0.25rem", resize: "vertical" }}
+      />
+    </label>
   );
 }

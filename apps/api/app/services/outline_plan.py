@@ -16,6 +16,7 @@ from app.services.character_roster import (
     get_protagonist_name,
 )
 from app.services.narrative_logic import ensure_narrative_logic, format_narrative_logic_text
+from app.services.novel_rule_engine import enrich_outline_with_chapter_card, get_novel_config
 from app.services.outline_arc_plan import (
     ChapterArc,
     arcs_from_plan_steps,
@@ -187,6 +188,9 @@ async def _persist_arc_volume(
     names: list[str],
     protagonist: str,
 ) -> int:
+    book_r = await db.execute(select(Book).where(Book.id == book_id))
+    book = book_r.scalar_one()
+    novel_config = get_novel_config(book)
     vol_count_r = await db.execute(
         select(func.count()).select_from(Volume).where(Volume.book_id == book_id)
     )
@@ -204,12 +208,22 @@ async def _persist_arc_volume(
             volume_id=vol.id,
             order_index=order,
             title=clean["title"] or f"第{order}章",
-            outline_snapshot={
+        )
+        ch.outline_snapshot = enrich_outline_with_chapter_card(
+            book,
+            ch,
+            {
                 "core_events": clean["core_events"],
                 "shuangdian_type": clean["shuangdian_type"],
                 "emotion_curve": clean["emotion_curve"],
                 "target_words": clean["target_words"],
+                "conflict": clean["conflict"],
+                "gain": clean["gain"],
+                "hook": clean["hook"],
+                "forbidden": clean["forbidden"],
+                "rule_tags": clean["rule_tags"],
             },
+            config=novel_config,
         )
         db.add(ch)
         order += 1

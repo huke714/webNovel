@@ -1,0 +1,46 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Minimal line book icon">
+  <rect width="512" height="512" rx="112" fill="#faf7f0" />
+  <path
+    d="M104 156C153 139 209 150 256 188C303 150 359 139 408 156V352C359 335 303 346 256 384C209 346 153 335 104 352V156Z"
+    fill="none"
+    stroke="#18181b"
+    stroke-width="18"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M256 188V384"
+    fill="none"
+    stroke="#18181b"
+    stroke-width="16"
+    stroke-linecap="round"
+  />
+  <path
+    d="M140 218C173 212 203 218 228 236"
+    fill="none"
+    stroke="#18181b"
+    stroke-width="14"
+    stroke-linecap="round"
+  />
+  <path
+    d="M140 273C172 267 202 273 228 290"
+    fill="none"
+    stroke="#18181b"
+    stroke-width="14"
+    stroke-linecap="round"
+  />
+  <path
+    d="M372 218C339 212 309 218 284 236"
+    fill="none"
+    stroke="#18181b"
+    stroke-width="14"
+    stroke-linecap="round"
+  />
+  <path
+    d="M372 273C340 267 310 273 284 290"
+    fill="none"
+    stroke="#18181b"
+    stroke-width="14"
+    stroke-linecap="round"
+  />
+</svg>

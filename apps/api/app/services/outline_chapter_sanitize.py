@@ -26,10 +26,21 @@ def sanitize_chapter_outline(
     except (TypeError, ValueError):
         target_words = 3000
     target_words = max(1200, min(6000, target_words))
+    forbidden = chapter_data.get("forbidden", [])
+    if not isinstance(forbidden, list):
+        forbidden = []
+    rule_tags = chapter_data.get("rule_tags", [])
+    if not isinstance(rule_tags, list):
+        rule_tags = []
     return {
         "title": title[:80],
         "core_events": events,
         "shuangdian_type": shuang,
         "emotion_curve": curve,
         "target_words": target_words,
+        "conflict": str(chapter_data.get("conflict", "")).strip()[:120],
+        "gain": str(chapter_data.get("gain", "")).strip()[:120],
+        "hook": str(chapter_data.get("hook", "")).strip()[:120],
+        "forbidden": [str(x).strip() for x in forbidden if str(x).strip()][:8],
+        "rule_tags": [str(x).strip() for x in rule_tags if str(x).strip()][:8],
     }

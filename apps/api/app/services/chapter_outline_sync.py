@@ -18,6 +18,7 @@ from app.services.character_roster import (
     get_protagonist_name,
     sanitize_outline_events,
 )
+from app.services.novel_rule_engine import enrich_outline_with_chapter_card, get_novel_config
 from app.services.router_factory import get_model_router
 from webnovel_model_router import ModelRouter
 from webnovel_prompts import PromptTemplate, render_template
@@ -97,6 +98,12 @@ async def sync_chapter_outline_from_content(
         snapshot["emotion_curve"] = emotion_curve
     if shuangdian:
         snapshot["shuangdian_type"] = shuangdian
+    snapshot = enrich_outline_with_chapter_card(
+        book,
+        chapter,
+        snapshot,
+        config=get_novel_config(book),
+    )
     chapter.outline_snapshot = snapshot
     await db.flush()
     return snapshot

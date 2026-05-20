@@ -20,6 +20,7 @@ from app.models import (
     WorldSetting,
 )
 from app.services.character_roster import build_recent_openings, build_scene_beats, format_character_roster
+from app.services.novel_rule_engine import get_novel_config
 from app.services.text_escape import escape_fstring
 from app.vector_store import get_vector_store
 from webnovel_shared.schemas import MemoryContextOut
@@ -127,6 +128,7 @@ class MemoryService:
             "recent_opening_excerpts": await build_recent_openings(self.db, book_id, current_order),
             "style_constraints": style.constraints if style else {},
             "world_setting": _format_world(world),
+            "novel_config": get_novel_config(book).model_dump() if book else {},
         }
 
     async def _build_short_term(self, book_id: uuid.UUID, current_order: int) -> list[str]:
