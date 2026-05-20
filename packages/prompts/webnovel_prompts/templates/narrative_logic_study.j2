@@ -17,7 +17,7 @@
 ---
 {% if ex.source_title %}出处：{{ ex.source_title }}{% endif %}
 【{{ ex.scene_tags | join('/') or '通用' }}】
-{{ ex.content[:800] }}{% if ex.content and ex.content|length > 800 %}…{% endif %}
+{{ ex.content[0:800] if ex.content else '' }}{% if ex.content and ex.content|length > 800 %}…{% endif %}
 {% if ex.technique_annotation %}技法：{{ ex.technique_annotation }}{% endif %}
 {% else %}
 （示例库暂无匹配片段，请基于类型常识、佳作名录与梗概自行归纳。）

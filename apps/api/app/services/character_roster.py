@@ -10,8 +10,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
 from app.models import Book, Character, Chapter, WorldSetting
+from app.services.router_factory import get_model_router
+from app.services.text_escape import escape_fstring
 from webnovel_model_router import ModelRouter
 from webnovel_shared.constants import TaskType
 
@@ -77,7 +78,9 @@ async def build_scene_beats(db: AsyncSession, book_id: uuid.UUID, before_order: 
         outline = ch.outline_snapshot or {}
         events = outline.get("core_events") or []
         ev = "；".join(events) if events else (ch.summary or "")[:120]
-        beats.append(f"第{ch.order_index}章《{ch.title or '未命名'}》：{ev}")
+        beats.append(
+            f"第{ch.order_index}章《{escape_fstring(ch.title or '未命名')}》：{escape_fstring(ev)}"
+        )
     return beats
 
 
@@ -104,7 +107,9 @@ async def build_recent_openings(
         if len(first_para) > 150:
             first_para = first_para[:150] + "…"
         if first_para:
-            excerpts.append(f"第{ch.order_index}章《{ch.title or '未命名'}》开篇：{first_para}")
+            excerpts.append(
+                f"第{ch.order_index}章《{escape_fstring(ch.title or '未命名')}》开篇：{escape_fstring(first_para)}"
+            )
     return excerpts
 
 
@@ -129,18 +134,18 @@ async def ensure_story_cast(db: AsyncSession, book_id: uuid.UUID) -> list[Charac
         .limit(8)
     )
     sample_text = "\n".join(
-        f"【第{c.order_index}章 {c.title}】\n{(c.content or '')[:2500]}"
+        f"【第{c.order_index}章 {escape_fstring(c.title)}】\n{escape_fstring((c.content or '')[:2500])}"
         for c in ch_r.scalars().all()
     )
 
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
+    era = escape_fstring(world.era_background if world else "")
     prompt = f"""从以下书籍信息抽取主要人物（3-8人），输出 JSON。
-书名：{book.title}
-梗概：{book.logline}
-世界观：{world.era_background if world else ''}
+书名：{escape_fstring(book.title)}
+梗概：{escape_fstring(book.logline)}
+世界观：{era}
 已写正文片段：
-{sample_text[:4000]}
+{escape_fstring(sample_text[:4000])}
 
 格式：
 {{"protagonist_name":"主角全名","characters":[{{"name":"姓名","role":"protagonist|supporting|antagonist","goals":"目标","personality_tags":["标签"],"relations":[{{"target":"另一人名","relation":"父子/仇敌/师徒"}}]}}]}}
@@ -227,7 +232,9 @@ async def build_written_chapters_digest(
             body = html_to_plain(body)
         snippet = (ch.summary or body[:excerpt_len]).strip()
         if snippet:
-            lines.append(f"- 第{ch.order_index}章《{ch.title or '未命名'}》：{snippet}")
+            lines.append(
+                f"- 第{ch.order_index}章《{escape_fstring(ch.title or '未命名')}》：{escape_fstring(snippet)}"
+            )
     return "\n".join(lines)
 
 

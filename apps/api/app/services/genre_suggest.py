@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from webnovel_model_router import ModelRouter
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 from webnovel_shared.genres import (
     BOOK_GENRES,
@@ -85,7 +85,7 @@ async def suggest_genre(
         }
 
     prompt = render_template(
-        "genre_suggest.j2",
+        PromptTemplate.GENRE_SUGGEST,
         title=title,
         logline=logline,
         genres_catalog=genres_catalog_text(),

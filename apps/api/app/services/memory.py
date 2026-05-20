@@ -20,6 +20,7 @@ from app.models import (
     WorldSetting,
 )
 from app.services.character_roster import build_recent_openings, build_scene_beats, format_character_roster
+from app.services.text_escape import escape_fstring
 from app.vector_store import get_vector_store
 from webnovel_shared.schemas import MemoryContextOut
 
@@ -43,7 +44,7 @@ class MemoryService:
 
         critical = await self._build_critical(book_id, chapter.order_index)
         short_term = await self._build_short_term(book_id, chapter.order_index)
-        long_term = self.vector.query(
+        long_term = await self.vector.query_async(
             "chapter_summaries",
             query_text,
             book_id=str(book_id),
@@ -137,7 +138,8 @@ class MemoryService:
         )
         chapters = list(reversed(result.scalars().all()))
         return [
-            f"第{ch.order_index}章《{ch.title}》：{ch.summary or ch.content[:200]}"
+            f"第{ch.order_index}章《{escape_fstring(ch.title)}》："
+            f"{escape_fstring(ch.summary or (ch.content or '')[:200])}"
             for ch in chapters
             if ch.summary or ch.content
         ]
@@ -155,7 +157,7 @@ class MemoryService:
         )
         fragments = result.scalars().all()
         if not fragments:
-            vec_hits = self.vector.query("example_fragments", shuangdian or "爽点", top_k=2)
+            vec_hits = await self.vector.query_async("example_fragments", shuangdian or "爽点", top_k=2)
             return [{"content": h["text"], "scene_tags": [], "technique_annotation": ""} for h in vec_hits]
         return [
             {
@@ -177,7 +179,7 @@ class MemoryService:
     ) -> None:
         ch = await self._get_chapter(chapter_id)
         ch.summary = summary
-        self.vector.upsert_chapter_summary(
+        await self.vector.upsert_chapter_summary_async(
             str(chapter_id),
             str(book_id),
             summary,

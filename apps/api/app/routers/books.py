@@ -11,7 +11,7 @@ from app.auth import get_current_user
 from app.database import get_db
 from app.models import Book, Chapter, User, Volume, WorldSetting
 from app.services.training import TrainingService
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 from webnovel_shared.genres import BOOK_GENRES, normalize_genre
 from webnovel_shared.schemas import (
@@ -46,8 +46,7 @@ from app.services.narrative_logic import (
     save_narrative_logic,
 )
 from sqlalchemy.exc import IntegrityError
-from webnovel_model_router import ModelRouter
-from app.config import get_settings
+from app.services.router_factory import get_model_router
 import json
 
 logger = logging.getLogger(__name__)
@@ -105,8 +104,7 @@ async def suggest_genre_endpoint(
     body: GenreSuggestRequest,
     _user: User = Depends(get_current_user),
 ):
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
     try:
         result = await suggest_genre(router, logline=body.logline, title=body.title)
     except Exception as e:
@@ -119,8 +117,7 @@ async def suggest_title_endpoint(
     body: TitleSuggestRequest,
     _user: User = Depends(get_current_user),
 ):
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
     try:
         result = await suggest_titles(
             router,
@@ -318,10 +315,9 @@ async def generate_world(
         logic = await ensure_narrative_logic(db, book)
     except Exception as e:
         raise HTTPException(502, detail=f"学习参考作品、建立逻辑观失败：{e}") from e
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
     prompt = render_template(
-        "world_generate.j2",
+        PromptTemplate.WORLD_GENERATE,
         title=book.title,
         genre=book.genre,
         logline=book.logline,

@@ -7,20 +7,19 @@ import uuid
 
 from diff_match_patch import diff_match_patch
 from sqlalchemy.ext.asyncio import AsyncSession
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import PolishLevel, TaskType
 from webnovel_shared.schemas import ChapterAnalytics, PolishRequest, PolishResult
 from webnovel_model_router import ModelRouter
 
-from app.config import get_settings
 from app.services.quality_evaluator import QualityEvaluator
+from app.services.router_factory import get_model_router
 
 
 class PolishService:
     def __init__(self, db: AsyncSession, router: ModelRouter | None = None):
         self.db = db
-        settings = get_settings()
-        self.router = router or ModelRouter(settings.resolved_model_config_path())
+        self.router = router or get_model_router()
         self.evaluator = QualityEvaluator(self.router)
 
     async def polish(self, req: PolishRequest) -> PolishResult:
@@ -33,7 +32,7 @@ class PolishService:
                 PolishLevel.L4: TaskType.POLISH_L4,
             }
             prompt = render_template(
-                "polish.j2",
+                PromptTemplate.POLISH,
                 level=req.level.value,
                 text=req.text,
                 target_style=req.target_style or "白金大神风",

@@ -5,14 +5,13 @@ from __future__ import annotations
 import re
 
 from app.models import Book
-from app.config import get_settings
 from webnovel_model_router import ModelRouter
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 
 _TITLE_SYSTEM = (
-    "你是网文编辑。根据章节正文生成章标题。"
-    "只输出标题本身，2–10 字，不要「第X章」，不要解释。"
+    "你是番茄女频网文编辑。根据章节正文生成强钩子章标题。"
+    "只输出标题本身，2–10 字，突出冲突/反转/爽点预感，不要「第X章」，不要解释。"
 )
 
 
@@ -36,7 +35,7 @@ async def generate_chapter_title_from_content(
     if not plain:
         raise ValueError("正文为空，无法生成标题")
     prompt = render_template(
-        "chapter_title_from_content.j2",
+        PromptTemplate.CHAPTER_TITLE_FROM_CONTENT,
         title_style=title_style_hint or "意象式（名词+名词）",
         content=plain[:8000],
     )

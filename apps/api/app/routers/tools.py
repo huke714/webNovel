@@ -6,11 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
-from app.config import get_settings
 from app.database import get_db
 from app.models import Book, InspirationTemplate, User
+from app.services.router_factory import get_model_router
 from webnovel_shared.constants import TaskType
-from webnovel_model_router import ModelRouter
 
 router = APIRouter(prefix="/tools", tags=["tools"])
 
@@ -26,8 +25,7 @@ async def conflict_ideas(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
     prompt = f"当前局势：{body.situation}\n请生成3个网文突发事件或反转创意，JSON数组，每项含title和desc。"
     resp = await router.complete(
         TaskType.CONFLICT_IDEAS,

@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from webnovel_model_router import ModelRouter
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 from webnovel_shared.genres import normalize_genre
 
@@ -111,7 +111,7 @@ async def suggest_titles(
         }
 
     prompt = render_template(
-        "title_suggest.j2",
+        PromptTemplate.TITLE_SUGGEST,
         genre=genre,
         logline=logline,
         current_title=current_title,

@@ -10,11 +10,12 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
+from app.services.text_escape import escape_fstring
 from app.models import Book, ExampleFragment
+from app.services.router_factory import get_model_router
 from app.vector_store import get_vector_store
 from webnovel_model_router import ModelRouter
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 from webnovel_shared.genre_references import (
     format_reference_works_catalog,
@@ -93,8 +94,8 @@ async def fetch_reference_fragments(
     seen: set[str] = set()
 
     vector = get_vector_store()
-    query = f"{book.genre} {book.logline} {book.title}"[:400]
-    for hit in vector.query("example_fragments", query, book_id=str(book.id), top_k=limit):
+    query = f"{book.genre} {escape_fstring(book.logline)} {escape_fstring(book.title)}"[:400]
+    for hit in await vector.query_async("example_fragments", query, book_id=str(book.id), top_k=limit):
         text = (hit.get("text") or "").strip()
         if not text or text in seen:
             continue
@@ -110,7 +111,7 @@ async def fetch_reference_fragments(
         )
 
     if len(out) < limit:
-        global_hits = vector.query("example_fragments", query, top_k=limit - len(out))
+        global_hits = await vector.query_async("example_fragments", query, top_k=limit - len(out))
         for hit in global_hits:
             text = (hit.get("text") or "").strip()
             if not text or text in seen:
@@ -246,12 +247,11 @@ def get_stored_logic(book: Book) -> dict[str, Any] | None:
 
 
 async def study_narrative_logic(db: AsyncSession, book: Book) -> dict[str, Any]:
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
     fragments = await fetch_reference_fragments(db, book)
     catalog = genre_reference_works(book.genre)
     prompt = render_template(
-        "narrative_logic_study.j2",
+        PromptTemplate.NARRATIVE_LOGIC_STUDY,
         title=book.title,
         genre=book.genre,
         logline=book.logline,

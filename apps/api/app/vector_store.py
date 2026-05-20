@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from typing import Any
@@ -122,6 +123,55 @@ class VectorStore:
                 }
             )
         return out
+
+    async def query_async(
+        self,
+        collection: str,
+        query_text: str,
+        *,
+        book_id: str | None = None,
+        top_k: int = 5,
+    ) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(
+            self.query,
+            collection,
+            query_text,
+            book_id=book_id,
+            top_k=top_k,
+        )
+
+    async def upsert_chapter_summary_async(
+        self,
+        chapter_id: str,
+        book_id: str,
+        summary: str,
+        volume_id: str | None = None,
+    ) -> str:
+        return await asyncio.to_thread(
+            self.upsert_chapter_summary,
+            chapter_id,
+            book_id,
+            summary,
+            volume_id,
+        )
+
+    async def upsert_example_fragment_async(
+        self,
+        fragment_id: str,
+        content: str,
+        scene_tags: list[str] | None = None,
+        book_id: str | None = None,
+    ) -> str:
+        return await asyncio.to_thread(
+            self.upsert_example_fragment,
+            fragment_id,
+            content,
+            scene_tags,
+            book_id,
+        )
+
+    async def delete_async(self, collection: str, doc_id: str) -> None:
+        await asyncio.to_thread(self.delete, collection, doc_id)
 
     def delete(self, collection: str, doc_id: str) -> None:
         try:

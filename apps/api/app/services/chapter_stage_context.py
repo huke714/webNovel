@@ -1,4 +1,4 @@
-"""为慢节奏逐章写作组装阶段与衔接上下文."""
+"""为先正文后标题的逐章写作组装阶段、节奏与衔接上下文."""
 
 from __future__ import annotations
 
@@ -45,13 +45,27 @@ def _title_style_hint(genre: str, override: str = "") -> str:
     if override.strip():
         return override.strip()
     g = (genre or "").strip()
+    if any(k in g for k in ("宅斗", "宫斗", "古言", "女频", "复仇")):
+        return "番茄女频钩子式（冲突/反转/对峙感，2–8 字，勿剧透后文）"
+    if "言情" in g or "都市" in g:
+        return "情绪冲突短语或对峙钩子（2–8 字）"
     if "玄幻" in g or "仙侠" in g:
         return "传统章回体（四字或六字）或意象式（名词+名词）"
     if "悬疑" in g or "推理" in g:
         return "意象式或悬念短语（勿剧透）"
-    if "都市" in g or "言情" in g:
-        return "轻小说式短语或情绪意象"
-    return "意象式（名词+名词）或短语式，2–10 字"
+    return "番茄爆款钩子式或意象短语，2–10 字"
+
+
+def _rhythm_duties(order_index: int) -> list[str]:
+    """按章序注入高节奏爽文的周期义务."""
+    duties = ["本章必须明确推进主线或阶段目标，禁止原地踏步、禁止水章"]
+    if order_index >= 2 and order_index % 2 == 0:
+        duties.append("已满约 2 章周期：本章须出现矛盾升级（对立加深、赌注升高或新阻力登场）")
+    if order_index >= 3 and order_index % 3 == 0:
+        duties.append("已满约 3 章周期：本章须出现爽点或主角反杀/翻盘/当众打脸")
+    if order_index >= 5 and order_index % 5 == 0:
+        duties.append("已满约 5 章周期：本章须写出阶段小高潮（地位逆转、真相揭露或关系破裂）")
+    return duties
 
 
 def resolve_stage_for_order(
@@ -63,7 +77,7 @@ def resolve_stage_for_order(
     meta = book.metadata_ or {}
     plan = meta.get("outline_plan") if isinstance(meta.get("outline_plan"), dict) else {}
     arcs_raw = plan.get("arcs") if isinstance(plan.get("arcs"), list) else meta.get("chapter_arcs")
-    arcs: list[dict] = [a for m in (arcs_raw or []) if isinstance(m, dict)]
+    arcs: list[dict] = [m for m in (arcs_raw or []) if isinstance(m, dict)]
 
     for raw in arcs:
         arc = chapter_arc_from_metadata(raw)
@@ -125,7 +139,11 @@ async def build_slow_chapter_context(
 
     return {
         "genre": book.genre or "玄幻",
-        "style_tone": "慢节奏、细节描写、心理刻画；朴实有力，避免词藻堆砌与节奏失控",
+        "style_tone": (
+            "高节奏宅斗复仇爽文：剧情/爽点/冲突密度优先；"
+            "番茄女频爆款风，强钩子强反转，禁止慢热与文艺空描写"
+        ),
+        "rhythm_duties": _rhythm_duties(order),
         "stage_name": stage["stage_name"],
         "stage_goal": stage["stage_goal"],
         "stage_position": stage["stage_position"],

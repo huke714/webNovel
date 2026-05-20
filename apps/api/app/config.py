@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 10080
     cors_origins: str = "http://localhost:3000"
     model_config_path: str = "config/models.yaml"
+    stream_fallback_enabled: bool = True
 
     def resolved_model_config_path(self) -> str:
         from pathlib import Path

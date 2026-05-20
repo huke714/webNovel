@@ -14,7 +14,7 @@ from app.services.outline_arc_plan import (
     rebalance_arcs_to_target,
 )
 from webnovel_model_router import ModelRouter
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 
 logger = logging.getLogger(__name__)
@@ -138,7 +138,7 @@ async def split_arcs_with_ai(
         raise ValueError("请先生成世界观或填写梗概，以便 AI 拆分阶段")
 
     prompt = render_template(
-        "outline_arc_split.j2",
+        PromptTemplate.OUTLINE_ARC_SPLIT,
         title=book.title or "未命名",
         genre=book.genre or "未分类",
         logline=book.logline or "",

@@ -4,7 +4,15 @@ import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Chapter, Foreshadowing, PeerReviewReport, QualityReport } from "@webnovel/shared";
+import type {
+  Chapter,
+  ChapterGenerateResult,
+  ConsistencyIssue,
+  ConsistencyReportOut,
+  Foreshadowing,
+  PeerReviewReport,
+  QualityReport,
+} from "@webnovel/shared";
 import { PeerReviewPanel } from "@/components/PeerReviewPanel";
 import { api, streamChapterGenerate, streamChapterRegenerate } from "@/lib/api";
 import { extractPartialChapterContent, plainTextToEditorHtml } from "@/lib/streamContent";
@@ -25,32 +33,12 @@ const CATEGORY_LABEL: Record<string, string> = {
   name: "姓名",
 };
 
-type ConsistencyIssue = {
-  severity: string;
-  category: string;
-  message: string;
-  span_hint?: string;
-};
-
-type ConsistencyReport = {
-  chapter_id: string;
-  issues: ConsistencyIssue[];
-  has_blocking: boolean;
-  auto_fixed?: boolean;
-  content?: string | null;
-};
-
-type GenerateResult = {
-  title?: string;
-  content?: string;
-  consistency_issues?: ConsistencyIssue[];
-  consistency_auto_fixed?: boolean;
-};
-
 type ChapterClearResult = {
   chapter: Chapter;
   stats: Record<string, number>;
 };
+
+type GenerateResult = Partial<ChapterGenerateResult>;
 
 type Props = {
   chapter: Chapter;
@@ -175,7 +163,7 @@ export function ChapterEditor({
     await feedback.run(
       "正在对照前文与人物设定校验连贯性…",
       async () => {
-        const report = await api.post<ConsistencyReport>(`/chapters/${chapter.id}/consistency-check`);
+        const report = await api.post<ConsistencyReportOut>(`/chapters/${chapter.id}/consistency-check`);
         const updated = await reloadChapter();
         applyChapter(updated);
         setConsistencyIssues(report.issues);
@@ -192,7 +180,7 @@ export function ChapterEditor({
     await feedback.run(
       "正在根据问题说明自动修订正文…",
       async () => {
-        const report = await api.post<ConsistencyReport>(`/chapters/${chapter.id}/consistency-fix`);
+        const report = await api.post<ConsistencyReportOut>(`/chapters/${chapter.id}/consistency-fix`);
         const updated = await reloadChapter();
         if (report.content) {
           applyChapter(updated, report.content);
@@ -373,7 +361,7 @@ export function ChapterEditor({
     const targetId = chapterRef.current.id;
     const loading = slowBrake
       ? "AI 正在按减速模式写正文（完成后自动生成标题）…"
-      : "AI 正在写正文（慢节奏，完成后自动生成标题）…";
+      : "AI 正在写正文（高节奏爽文，完成后自动生成标题）…";
     beginStreamingGeneration("create", loading);
     abortStreamRef.current = streamChapterGenerate(
       targetId,
@@ -447,7 +435,7 @@ export function ChapterEditor({
       phase: "loading",
       message: slowBrake
         ? "AI 正在按减速模式写本章正文（完成后自动生成标题）…"
-        : "AI 正在写本章正文（慢节奏，完成后自动生成标题）…",
+        : "AI 正在写本章正文（高节奏爽文，完成后自动生成标题）…",
     });
 
     const controller = new AbortController();
@@ -715,7 +703,7 @@ export function ChapterEditor({
         <ChapterPriorRecap chapters={chapters} current={chapter} />
         <h3 className="chapter-outline-heading">本章参考（可选）</h3>
         <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginBottom: "0.35rem" }}>
-          写作以慢节奏正文为准；定稿后可「根据正文同步大纲」。
+          写作以高节奏爽文正文为准；定稿后可「根据正文同步大纲」。
         </p>
         <p><strong>爽点</strong> {outline.shuangdian_type || "—"}</p>
         <p style={{ marginTop: "0.5rem" }}><strong>情绪</strong> {(outline.emotion_curve || []).join(" → ")}</p>
@@ -752,7 +740,7 @@ export function ChapterEditor({
             逐章写作（先正文 · 后标题）
           </div>
           <p style={{ fontSize: "0.72rem", color: "var(--muted)", margin: "0 0 0.5rem" }}>
-            慢节奏约 1500–2000 字，衔接上一章与当前阶段；完成后自动拟定章标题。
+            高节奏爽文约 1500–2000 字，强冲突强钩子；衔接上一章与当前阶段，完成后自动拟定章标题。
           </p>
           <label
             style={{
@@ -775,7 +763,7 @@ export function ChapterEditor({
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <input
               style={{ flex: 1, minWidth: 200 }}
-              placeholder="本章指引（如：雨中躲庙、只写找食物）"
+              placeholder="本章指引（如：当众打脸庶妹、结尾留对峙钩子）"
               value={guidance}
               onChange={(e) => setGuidance(e.target.value)}
             />

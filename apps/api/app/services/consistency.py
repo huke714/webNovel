@@ -5,27 +5,27 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 from webnovel_shared.schemas import ConsistencyIssue
 from webnovel_model_router import ModelRouter
 
-from app.config import get_settings
+from app.services.text_escape import escape_fstring
 from app.models import Chapter
+from app.services.generation_state import merge_generation_meta, now_iso
 from app.services.memory import MemoryService
+from app.services.router_factory import get_model_router
 
 
 class ConsistencyService:
     def __init__(self, db: AsyncSession, router: ModelRouter | None = None):
         self.db = db
-        settings = get_settings()
-        self.router = router or ModelRouter(settings.resolved_model_config_path())
+        self.router = router or get_model_router()
         self.memory = MemoryService(db)
 
     async def check(
@@ -39,7 +39,7 @@ class ConsistencyService:
         ctx = await self.memory.build_context(book_id, chapter_id)
         critical = ctx.critical
         prompt = render_template(
-            "consistency_check.j2",
+            PromptTemplate.CONSISTENCY_CHECK,
             world_setting=critical.get("world_setting", ""),
             character_states=critical.get("character_states", []),
             character_roster=critical.get("character_roster", []),
@@ -68,10 +68,12 @@ class ConsistencyService:
         chapter_text: str,
     ) -> list[ConsistencyIssue]:
         issues = await self.check(book_id, chapter_id, chapter_text)
-        meta = dict(chapter.generation_meta or {})
-        meta["consistency_issues"] = [i.model_dump() for i in issues]
-        meta["consistency_checked_at"] = datetime.now(timezone.utc).isoformat()
-        chapter.generation_meta = meta
+        checked_at = now_iso()
+        chapter.generation_meta = merge_generation_meta(
+            chapter.generation_meta,
+            consistency_issues=[i.model_dump() for i in issues],
+            consistency_checked_at=checked_at,
+        )
         return issues
 
     async def fix(
@@ -86,12 +88,12 @@ class ConsistencyService:
         ctx = await self.memory.build_context(book_id, chapter_id)
         critical = ctx.critical
         issues_lines = "\n".join(
-            f"- [{i.severity}] {i.category}: {i.message}"
-            + (f"（片段：{i.span_hint}）" if i.span_hint else "")
+            f"- [{i.severity}] {i.category}: {escape_fstring(i.message)}"
+            + (f"（片段：{escape_fstring(i.span_hint)}）" if i.span_hint else "")
             for i in issues
         )
         prompt = render_template(
-            "consistency_fix.j2",
+            PromptTemplate.CONSISTENCY_FIX,
             world_setting=critical.get("world_setting", ""),
             character_states=critical.get("character_states", []),
             character_roster=critical.get("character_roster", []),

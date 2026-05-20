@@ -10,7 +10,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
 from app.models import Book, Chapter, Character
 from app.services.book_export import html_to_plain
 from app.services.character_roster import (
@@ -19,8 +18,9 @@ from app.services.character_roster import (
     get_protagonist_name,
     sanitize_outline_events,
 )
+from app.services.router_factory import get_model_router
 from webnovel_model_router import ModelRouter
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 
 
@@ -59,10 +59,9 @@ async def sync_chapter_outline_from_content(
     protagonist = get_protagonist_name(book, characters)
     names = [c.name for c in characters if c.name]
 
-    settings = get_settings()
-    model_router = router or ModelRouter(settings.resolved_model_config_path())
+    model_router = router or get_model_router()
     prompt = render_template(
-        "chapter_outline_from_content.j2",
+        PromptTemplate.CHAPTER_OUTLINE_FROM_CONTENT,
         protagonist_name=protagonist,
         character_roster=roster,
         order_index=chapter.order_index,

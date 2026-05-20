@@ -8,20 +8,21 @@ from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 from webnovel_model_router import ModelRouter
 
-from app.config import get_settings
 from app.models import ExampleFragment, StyleProfile, TrainingDataset, TrainingSample
+from app.services.router_factory import get_model_router
 from app.vector_store import get_vector_store
+from app.config import get_settings
 
 
 class TrainingService:
     def __init__(self, db: AsyncSession, router: ModelRouter | None = None):
         self.db = db
         settings = get_settings()
-        self.router = router or ModelRouter(settings.resolved_model_config_path())
+        self.router = router or get_model_router()
         self.vector = get_vector_store()
         self.output_dir = Path(settings.training_output_dir)
 
@@ -36,7 +37,7 @@ class TrainingService:
         )
         self.db.add(frag)
         await self.db.flush()
-        emb_id = self.vector.upsert_example_fragment(
+        emb_id = await self.vector.upsert_example_fragment_async(
             str(frag.id),
             frag.content,
             frag.scene_tags,
@@ -51,7 +52,7 @@ class TrainingService:
         )
         frag = result.scalar_one()
         prompt = render_template(
-            "training_data_gen.j2",
+            PromptTemplate.TRAINING_DATA_GEN,
             fragment=frag.content,
             technique_annotation=frag.technique_annotation,
         )
@@ -86,7 +87,7 @@ class TrainingService:
             if not frag:
                 continue
             prompt = render_template(
-                "training_data_gen.j2",
+                PromptTemplate.TRAINING_DATA_GEN,
                 fragment=frag.content,
                 technique_annotation=frag.technique_annotation,
             )
@@ -129,7 +130,7 @@ class TrainingService:
         return dataset
 
     async def bootstrap_style(self, book_id: uuid.UUID, fragments: list[str]) -> StyleProfile:
-        prompt = render_template("style_extract.j2", fragments=fragments)
+        prompt = render_template(PromptTemplate.STYLE_EXTRACT, fragments=fragments)
         resp = await self.router.complete(
             TaskType.STYLE_EXTRACT,
             [{"role": "user", "content": prompt}],
@@ -146,7 +147,9 @@ class TrainingService:
             )
             self.db.add(ex)
             await self.db.flush()
-            self.vector.upsert_example_fragment(str(ex.id), frag, ["style_bootstrap"], str(book_id))
+            await self.vector.upsert_example_fragment_async(
+                str(ex.id), frag, ["style_bootstrap"], str(book_id)
+            )
 
         result = await self.db.execute(select(StyleProfile).where(StyleProfile.book_id == book_id))
         profile = result.scalar_one_or_none()

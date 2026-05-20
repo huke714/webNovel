@@ -1,5 +1,8 @@
 import json
+import logging
 import uuid
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -9,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from app.auth import get_current_user
-from app.database import get_db
+from app.database import async_session_factory, get_db
 from app.models import Book, Chapter, User
 from app.services.book_export import build_chapter_export, content_disposition_attachment
 from app.services.chapter_clear import clear_chapter_content_and_sync
@@ -21,7 +24,7 @@ from app.services.chapter_stage_context import _title_style_hint
 from app.services.book_export import html_to_plain
 from app.services.generation import GenerationService
 from app.config import get_settings
-from webnovel_model_router import ModelRouter
+from app.services.router_factory import get_model_router
 from app.services.memory import MemoryService
 from app.services.polish import PolishService
 from app.services.quality_evaluator import QualityEvaluator
@@ -164,8 +167,7 @@ async def generate_chapter_title_endpoint(
     book = book_r.scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
     try:
         title = await generate_chapter_title_from_content(
             router,
@@ -257,6 +259,7 @@ async def generate_chapter(
 ):
     await _get_chapter_owned(db, chapter_id, user.id)
     svc = GenerationService(db)
+    settings = get_settings()
 
     if body.stream:
 
@@ -268,14 +271,28 @@ async def generate_chapter(
                     yield {"event": "token", "data": json.dumps({"token": token})}
                 result = await svc.complete_from_stream_buffer(chapter_id, body, buffer)
                 yield {"event": "done", "data": result.model_dump_json()}
-            except Exception:
+            except Exception as e:
+                logger.exception("stream generate failed chapter_id=%s", chapter_id)
                 await db.rollback()
+                if not settings.stream_fallback_enabled:
+                    yield {
+                        "event": "error",
+                        "data": json.dumps(
+                            {"message": str(e), "partial": buffer[:500]},
+                            ensure_ascii=False,
+                        ),
+                    }
+                    return
                 try:
-                    fallback = await svc.generate(
-                        chapter_id, ChapterGenerateRequest(**{**body.model_dump(), "stream": False})
-                    )
-                    yield {"event": "done", "data": fallback.model_dump_json()}
+                    async with async_session_factory() as fallback_db:
+                        fallback_svc = GenerationService(fallback_db)
+                        fallback = await fallback_svc.generate(
+                            chapter_id, ChapterGenerateRequest(**{**body.model_dump(), "stream": False})
+                        )
+                        await fallback_db.commit()
+                        yield {"event": "done", "data": fallback.model_dump_json()}
                 except Exception as e2:
+                    logger.exception("fallback generate failed chapter_id=%s", chapter_id)
                     yield {
                         "event": "error",
                         "data": json.dumps({"message": str(e2), "partial": buffer[:500]}, ensure_ascii=False),
@@ -294,6 +311,14 @@ async def generate_chapter(
             status_code=422,
             detail="模型返回的数据格式有误，请重试生成",
         ) from e
+    except Exception as e:
+        logger.exception("chapter generate failed chapter_id=%s", chapter_id)
+        msg = str(e)
+        if "模板 " in msg and "渲染失败" in msg:
+            detail = msg
+        else:
+            detail = f"章节生成失败：{msg}"
+        raise HTTPException(status_code=502, detail=detail) from e
 
 
 @router.post("/chapters/{chapter_id}/regenerate")
@@ -306,6 +331,7 @@ async def regenerate_chapter(
     """根据作者意见对已有正文重新生成或定向修正。"""
     await _get_chapter_owned(db, chapter_id, user.id)
     svc = GenerationService(db)
+    settings = get_settings()
 
     if body.stream:
 
@@ -317,15 +343,29 @@ async def regenerate_chapter(
                     yield {"event": "token", "data": json.dumps({"token": token})}
                 result = await svc.complete_regenerate_from_stream_buffer(chapter_id, body, buffer)
                 yield {"event": "done", "data": result.model_dump_json()}
-            except Exception:
+            except Exception as e:
+                logger.exception("stream regenerate failed chapter_id=%s", chapter_id)
                 await db.rollback()
+                if not settings.stream_fallback_enabled:
+                    yield {
+                        "event": "error",
+                        "data": json.dumps(
+                            {"message": str(e), "partial": buffer[:500]},
+                            ensure_ascii=False,
+                        ),
+                    }
+                    return
                 try:
-                    fallback = await svc.regenerate(
-                        chapter_id,
-                        ChapterRegenerateRequest(**{**body.model_dump(), "stream": False}),
-                    )
-                    yield {"event": "done", "data": fallback.model_dump_json()}
+                    async with async_session_factory() as fallback_db:
+                        fallback_svc = GenerationService(fallback_db)
+                        fallback = await fallback_svc.regenerate(
+                            chapter_id,
+                            ChapterRegenerateRequest(**{**body.model_dump(), "stream": False}),
+                        )
+                        await fallback_db.commit()
+                        yield {"event": "done", "data": fallback.model_dump_json()}
                 except Exception as e2:
+                    logger.exception("fallback regenerate failed chapter_id=%s", chapter_id)
                     yield {
                         "event": "error",
                         "data": json.dumps({"message": str(e2), "partial": buffer[:500]}, ensure_ascii=False),

@@ -1,3 +1,5 @@
+import type { ChapterGenerateResult } from "@webnovel/shared";
+
 // 浏览器走 Next 同源代理 /api，避免 CORS；也可设 NEXT_PUBLIC_API_URL 直连后端
 const API_BASE =
   typeof window !== "undefined"
@@ -121,7 +123,7 @@ export const api = {
 
 export type StreamChapterCallbacks = {
   onToken: (token: string) => void;
-  onDone: (data: unknown) => void;
+  onDone: (data: Partial<ChapterGenerateResult>) => void;
   onError: (msg: string) => void;
   onAbort?: () => void;
 };
@@ -165,7 +167,10 @@ function streamChapterPost(
           else if (line.startsWith("data:")) {
             const data = line.slice(5).trim();
             try {
-              const parsed = JSON.parse(data) as { token?: string; message?: string };
+              const parsed = JSON.parse(data) as Partial<ChapterGenerateResult> & {
+                token?: string;
+                message?: string;
+              };
               if (event === "token") onToken(parsed.token || "");
               else if (event === "done") onDone(parsed);
               else if (event === "error") onError(parsed.message || data);

@@ -1,7 +1,6 @@
 import uuid
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,141 +23,24 @@ from app.services.outline_plan import (
     sync_plan_step_statuses,
 )
 from app.services.peer_review import review_book_outline
-from webnovel_shared.schemas import PeerReviewReport
+from webnovel_shared.schemas import (
+    ManualChapterCreate,
+    ManualChapterOut,
+    OutlineGenerateOut,
+    OutlineGenerateRequest,
+    OutlinePlanBuildRequest,
+    OutlinePlanOut,
+    OutlinePlanStepGenerateOut,
+    OutlinePlanStepGenerateRequest,
+    OutlinePlanStepOut,
+    OutlineResetOut,
+    OutlineReviseOut,
+    OutlineReviseRequest,
+    PeerReviewReport,
+    ReorderRequest,
+)
 
 router = APIRouter(prefix="/books/{book_id}/outline", tags=["outlines"])
-
-
-class ReorderItem(BaseModel):
-    chapter_id: uuid.UUID
-    order_index: int
-
-
-class ReorderRequest(BaseModel):
-    chapters: list[ReorderItem]
-
-
-class ManualChapterCreate(BaseModel):
-    title: str = Field("新章节", max_length=200)
-    insert_after: int | None = Field(
-        None,
-        ge=0,
-        description="插入到第 N 章之后；0 表示插到全书最前；不传则追加到末尾",
-    )
-
-
-class ManualChapterOut(BaseModel):
-    chapter_id: uuid.UUID
-    order_index: int
-    title: str
-
-
-class OutlineGenerateRequest(BaseModel):
-    replace: bool = Field(True, description="生成前是否清空现有分卷与章节")
-    chapter_count: int | None = Field(
-        None,
-        ge=5,
-        le=300,
-        description="目标章节总数（5–300）；不传则由模型自行安排",
-    )
-    user_feedback: str = Field("", max_length=8000, description="生成/重做时的补充指引")
-
-
-class OutlineReviseRequest(BaseModel):
-    user_feedback: str = Field(..., min_length=1, max_length=8000)
-    refresh_foreshadowings: bool = Field(
-        True, description="是否根据新大纲重新规划伏笔（全书模式会替换全部；后续模式保留前序伏笔）"
-    )
-    from_order_index: int | None = Field(
-        None,
-        ge=1,
-        description="从第几章起修订（含）；此前章节大纲与正文锁定",
-    )
-    auto_from_after_written: bool = Field(
-        False,
-        description="自动从最后一章有正文/摘要的下一章开始修订",
-    )
-
-
-class OutlineReviseOut(BaseModel):
-    message: str
-    chapter_count: int
-    revised_chapter_count: int = 0
-    revised_from_order: int = 1
-    foreshadowings_updated: int = 0
-
-
-class OutlineResetOut(BaseModel):
-    message: str
-    removed_chapters: int
-    starter_chapter_id: uuid.UUID | None = None
-
-
-class OutlineGenerateOut(BaseModel):
-    message: str
-    chapter_count: int
-    replaced: bool
-    target_chapter_count: int | None = None
-
-
-class OutlinePlanBuildRequest(BaseModel):
-    chapter_count: int = Field(
-        ...,
-        ge=5,
-        le=300,
-        description="全书目标章节数（5–300）",
-    )
-    user_feedback: str = Field(
-        "",
-        max_length=8000,
-        description="可选：对阶段拆分的补充说明（非必填）",
-    )
-
-
-class OutlinePlanStepOut(BaseModel):
-    index: int
-    start: int
-    end: int
-    theme: str
-    chapter_count: int
-    status: str
-    generated_at: str | None = None
-    milestones: list[str] = Field(default_factory=list)
-    closing_hook: str = ""
-
-
-class OutlinePlanOut(BaseModel):
-    target_chapter_count: int
-    extra_feedback: str = ""
-    steps: list[OutlinePlanStepOut]
-    max_generated_order: int = 0
-    foreshadowings_count: int | None = None
-    created_at: str | None = None
-    updated_at: str | None = None
-
-
-class OutlinePlanStepGenerateRequest(BaseModel):
-    preserve_prior_chapters: bool = Field(
-        True,
-        description="为 true 时仅替换本阶段章节，保留第 1 章至本阶段起点前一章；"
-        "为 false 时从本阶段起点起清空至全书末尾（阶段 1 且首次生成时可清空全书）",
-    )
-
-
-class OutlinePlanStepGenerateOut(BaseModel):
-    message: str
-    step_index: int
-    start: int
-    end: int
-    generated_count: int
-    removed_in_stage: int = 0
-    preserved_prior_count: int = 0
-    preserve_prior_chapters: bool = True
-    book_chapter_count: int
-    target_chapter_count: int | None = None
-    all_steps_done: bool = False
-    foreshadowings_count: int = 0
-    plan: OutlinePlanOut | None = None
 
 
 async def _assert_book(db: AsyncSession, book_id: uuid.UUID, user_id: uuid.UUID) -> Book:

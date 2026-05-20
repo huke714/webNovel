@@ -2,28 +2,12 @@
 
 import { api } from "@/lib/api";
 import { BusyButton } from "@/components/ActionStatus";
+import type {
+  OutlinePlanOut as OutlinePlan,
+  OutlinePlanStepOut as OutlinePlanStep,
+} from "@webnovel/shared";
 
-export type OutlinePlanStep = {
-  index: number;
-  start: number;
-  end: number;
-  theme: string;
-  chapter_count: number;
-  status: string;
-  generated_at?: string | null;
-  milestones?: string[];
-  closing_hook?: string;
-};
-
-export type OutlinePlan = {
-  target_chapter_count: number;
-  extra_feedback: string;
-  steps: OutlinePlanStep[];
-  max_generated_order: number;
-  foreshadowings_count?: number | null;
-  created_at?: string | null;
-  updated_at?: string | null;
-};
+export type { OutlinePlan, OutlinePlanStep };
 
 type Props = {
   bookId: string;

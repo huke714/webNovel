@@ -7,12 +7,12 @@ import re
 import uuid
 from typing import Any
 
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import QualityDimension, TaskType
 from webnovel_shared.schemas import DimensionScore, QualityReport
 from webnovel_model_router import ModelRouter
 
-from app.config import get_settings
+from app.services.router_factory import get_model_router
 
 SHUANGDIAN_PATTERNS = [
     r"震惊",
@@ -30,8 +30,7 @@ SHUANGDIAN_PATTERNS = [
 
 class QualityEvaluator:
     def __init__(self, router: ModelRouter | None = None):
-        settings = get_settings()
-        self.router = router or ModelRouter(settings.resolved_model_config_path())
+        self.router = router or get_model_router()
 
     def rule_shuangdian_density(self, text: str) -> DimensionScore:
         """每800字至少1个小爽点."""
@@ -94,7 +93,7 @@ class QualityEvaluator:
             self.rule_emotion_curve(chapter_text),
         ]
         prompt = render_template(
-            "quality_eval.j2",
+            PromptTemplate.QUALITY_EVAL,
             chapter_text=chapter_text,
             style_constraints=style_constraints,
             character_cards=character_cards,

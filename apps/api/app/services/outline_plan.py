@@ -9,7 +9,6 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
 from app.models import Book, Chapter, Character, Foreshadowing, Volume, WorldSetting
 from app.services.character_roster import (
     ensure_story_cast,
@@ -29,19 +28,22 @@ from app.services.outline_arc_plan import (
     strip_arc_lines,
 )
 from app.services.outline_arc_split import split_arcs_with_ai
-from app.services.outline_generate import (
-    MAX_CHAPTER_COUNT,
-    MIN_CHAPTER_COUNT,
-    _generate_foreshadowings_for_plan,
-    _persist_outline_foreshadowings,
-    _sanitize_chapter_outline,
-    generate_arc_chapter_defs,
-)
 from app.services.outline_manage import (
     clear_chapters_from_order,
     clear_chapters_in_range,
     clear_outline,
     prune_empty_volumes,
+)
+from app.services.router_factory import get_model_router
+from app.workflows.outline.chapter_defs import (
+    MAX_CHAPTER_COUNT,
+    MIN_CHAPTER_COUNT,
+    generate_arc_chapter_defs,
+    sanitize_chapter_outline,
+)
+from app.workflows.outline.foreshadowing import (
+    generate_foreshadowings_for_plan,
+    persist_outline_foreshadowings,
 )
 from webnovel_model_router import ModelRouter
 
@@ -131,8 +133,7 @@ async def create_outline_plan(
     logic = await ensure_narrative_logic(db, book)
     logic_text = format_narrative_logic_text(logic)
 
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
     parsed = await split_arcs_with_ai(
         router,
         book,
@@ -197,7 +198,7 @@ async def _persist_arc_volume(
 
     order = arc.start
     for ch_data in chapter_defs:
-        clean = _sanitize_chapter_outline(ch_data, names, protagonist)
+        clean = sanitize_chapter_outline(ch_data, names, protagonist)
         ch = Chapter(
             book_id=book_id,
             volume_id=vol.id,
@@ -311,8 +312,7 @@ async def generate_outline_plan_step(
     isolation_block = build_stage_isolation_block(arc, prior_arcs=prior_arcs, next_arc=next_arc)
     stage_feedback = build_stage_user_feedback(arc, extra_sanitized)
 
-    settings = get_settings()
-    router = ModelRouter(settings.resolved_model_config_path())
+    router = get_model_router()
     arc_defs = await generate_arc_chapter_defs(
         router,
         book,
@@ -346,14 +346,14 @@ async def generate_outline_plan_step(
             if isinstance(m, dict) and (a := chapter_arc_from_metadata(m))
         ]
         await db.execute(delete(Foreshadowing).where(Foreshadowing.book_id == book_id))
-        defs = await _generate_foreshadowings_for_plan(
+        defs = await generate_foreshadowings_for_plan(
             router,
             book,
             chapter_count=target,
             arcs=plan_arcs,
             logic_text=logic_text,
         )
-        fs_count = await _persist_outline_foreshadowings(db, book_id, defs)
+        fs_count = await persist_outline_foreshadowings(db, book_id, defs)
         plan["foreshadowings_count"] = fs_count
 
     save_outline_plan(book, plan)

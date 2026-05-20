@@ -84,7 +84,7 @@ async def clear_chapter_content_and_sync(
     )
     stats["foreshadowing_reopened"] = r.rowcount or 0
 
-    get_vector_store().delete_chapter_summary(str(chapter_id))
+    await get_vector_store().delete_async("chapter_summaries", f"ch_{chapter_id}")
 
     await db.flush()
 

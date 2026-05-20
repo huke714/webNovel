@@ -11,14 +11,14 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from webnovel_prompts import render_template
+from webnovel_prompts import PromptTemplate, render_template
 from webnovel_model_router import ModelRouter
 
 from app.models import Book, Chapter, Volume
-from app.services.outline_generate import _format_compact_outline_digest
 from app.config import get_settings
 from app.services import ai_config_store as store
 from app.services.router_factory import get_model_router
+from app.workflows.outline.digest import format_compact_outline_digest
 from webnovel_model_router.config import load_model_config
 from webnovel_shared.schemas import DimensionScore, PeerReviewReport, ReviewerVerdict
 
@@ -160,7 +160,7 @@ async def review_chapter(
     snap = chapter.outline_snapshot or {}
     events = snap.get("core_events") or []
     prompt = render_template(
-        "chapter_peer_review.j2",
+        PromptTemplate.CHAPTER_PEER_REVIEW,
         book_title=book.title,
         genre=book.genre,
         logline=book.logline or "",
@@ -198,12 +198,12 @@ async def review_book_outline(
 
     vol_r = await db.execute(select(Volume).where(Volume.book_id == book_id))
     volumes = list(vol_r.scalars().all())
-    digest = _format_compact_outline_digest(chapters, volumes, max_chapters=80)
+    digest = format_compact_outline_digest(chapters, volumes, max_chapters=80)
     if len(digest) > 14000:
         digest = digest[:14000] + "\n…（后续章节已截断）"
 
     prompt = render_template(
-        "outline_peer_review.j2",
+        PromptTemplate.OUTLINE_PEER_REVIEW,
         book_title=book.title,
         genre=book.genre,
         logline=book.logline or "",

@@ -11,6 +11,58 @@ export type Book = {
   created_at: string;
 };
 
+export type ChapterOutlineSnapshot = {
+  core_events: string[];
+  shuangdian_type: string;
+  emotion_curve: string[];
+  foreshadowing_ids: string[];
+  target_words: number;
+};
+
+export type ChapterGenerationMeta = {
+  state: {
+    phase: string;
+    run_status: string;
+    updated_at: string | null;
+    last_error: string;
+  };
+  model_id: string;
+  prompt_hash: string;
+  token_usage: Record<string, unknown>;
+  consistency_issues: Array<Record<string, unknown>>;
+  consistency_checked_at: string | null;
+  consistency_auto_fixed: boolean;
+  last_regenerate_mode: string;
+  last_user_feedback: string;
+};
+
+export type ConsistencyIssue = {
+  severity: string;
+  category: string;
+  message: string;
+  span_hint: string;
+};
+
+export type ChapterGenerateResult = {
+  title: string;
+  content: string;
+  summary: string;
+  new_foreshadowing: Array<{ desc: string; importance: string }>;
+  resolved_foreshadowing_ids: string[];
+  character_state_updates: Array<{ character_id: string; changes: Record<string, unknown> }>;
+  emotion_curve_actual: string[];
+  consistency_issues: ConsistencyIssue[];
+  consistency_auto_fixed: boolean;
+};
+
+export type ConsistencyReportOut = {
+  chapter_id: string;
+  issues: ConsistencyIssue[];
+  has_blocking: boolean;
+  auto_fixed: boolean;
+  content: string | null;
+};
+
 export type Chapter = {
   id: string;
   book_id: string;
@@ -18,10 +70,32 @@ export type Chapter = {
   order_index: number;
   title: string;
   content: string;
-  outline_snapshot: Record<string, unknown>;
-  generation_meta: Record<string, unknown>;
+  outline_snapshot: ChapterOutlineSnapshot;
+  generation_meta: ChapterGenerationMeta;
   status: string;
   summary: string;
+};
+
+export type OutlinePlanStepOut = {
+  index: number;
+  start: number;
+  end: number;
+  theme: string;
+  chapter_count: number;
+  status: string;
+  generated_at?: string | null;
+  milestones: string[];
+  closing_hook: string;
+};
+
+export type OutlinePlanOut = {
+  target_chapter_count: number;
+  extra_feedback: string;
+  steps: OutlinePlanStepOut[];
+  max_generated_order: number;
+  foreshadowings_count?: number | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 };
 
 export type Foreshadowing = {
