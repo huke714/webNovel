@@ -105,8 +105,13 @@ def _features_list() -> list[dict[str, str]]:
         {"id": "polish", "name": "分级润色", "endpoint": "POST /chapters/{id}/polish"},
         {"id": "style", "name": "文风提取", "endpoint": "POST /books/{id}/style/bootstrap"},
         {"id": "quality", "name": "质量评估", "endpoint": "GET /chapters/{id}/quality-report"},
-        {"id": "peer_chapter", "name": "章节多AI评审", "endpoint": "POST /chapters/{id}/peer-review"},
-        {"id": "peer_outline", "name": "大纲多AI评审", "endpoint": "POST /books/{id}/outline/peer-review"},
+        {"id": "peer_chapter", "name": "章节连续性联合评审", "endpoint": "POST /chapters/{id}/peer-review"},
+        {
+            "id": "peer_synthesize",
+            "name": "评审意见主创理解",
+            "endpoint": "POST /chapters/{id}/peer-review/synthesize",
+        },
+        {"id": "peer_outline", "name": "大纲联合评审", "endpoint": "POST /books/{id}/outline/peer-review"},
     ]
 
 

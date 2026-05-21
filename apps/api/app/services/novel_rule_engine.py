@@ -190,10 +190,21 @@ def build_default_novel_config(book: Book) -> NovelConfig:
         "rhythm_rules": list(platform_patch["rhythm_rules"]),
         "version": RULE_ENGINE_VERSION,
     }
-    for keys, patch in GENRE_RULES:
-        if any(k in genre_blob for k in keys):
-            data.update(patch)
-            break
+    from app.rules.catalog import apply_pack_config_patch
+
+    data = apply_pack_config_patch(data, book)
+    data.pop("_diagnosis_pack_id", None)
+    data.pop("_diagnosis_pack_label", None)
+    if not any(k in genre_blob for k in ("玄幻", "仙侠", "悬疑", "都市", "轻小说", "女", "男", "科幻")):
+        for keys, patch in GENRE_RULES:
+            if any(k in genre_blob for k in keys):
+                for k, v in patch.items():
+                    if k not in data or k in ("rhythm_rules", "plot_drive", "shuangdian"):
+                        if isinstance(v, list) and isinstance(data.get(k), list):
+                            data[k] = list(dict.fromkeys(list(data[k]) + list(v)))
+                        else:
+                            data[k] = v
+                break
     return normalize_novel_config(data, book=book)
 
 

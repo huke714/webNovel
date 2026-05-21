@@ -1,4 +1,4 @@
-import type { ChapterGenerateResult } from "@webnovel/shared";
+import type { Chapter, ChapterGenerateResult, ChapterUpdateOut } from "@webnovel/shared";
 
 // 浏览器走 Next 同源代理 /api，避免 CORS；也可设 NEXT_PUBLIC_API_URL 直连后端
 const API_BASE =
@@ -25,10 +25,16 @@ function errorFromResponse(status: number, statusText: string, bodyText: string)
 
 const LONG_RUNNING_MS = 900_000;
 
+const CHAPTER_PATCH_RE = /\/chapters\/[0-9a-f-]{36}$/i;
+
 function isLongRunningPath(path: string): boolean {
   return (
+    CHAPTER_PATCH_RE.test(path.split("?")[0]) ||
     path.includes("/consistency-fix") ||
     path.includes("/consistency-check") ||
+    path.includes("/diagnosis/") ||
+    path.includes("/pace-fix") ||
+    path.includes("/pace-check") ||
     path.includes("/generate") ||
     path.includes("/outline/") ||
     path.includes("/outline/revise") ||
@@ -121,6 +127,24 @@ export const api = {
     request<T>(path, { method: "PUT", body: JSON.stringify(body) }),
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
+
+/** PATCH 章节；返回解包后的 chapter（兼容 ChapterUpdateOut 响应）。 */
+export async function patchChapter(
+  chapterId: string,
+  body: Record<string, unknown>,
+  query?: Record<string, string | boolean>
+): Promise<Chapter> {
+  const res = await api.patch<ChapterUpdateOut>(`/chapters/${chapterId}`, body, query);
+  return res.chapter;
+}
+
+export async function patchChapterWithMeta(
+  chapterId: string,
+  body: Record<string, unknown>,
+  query?: Record<string, string | boolean>
+): Promise<ChapterUpdateOut> {
+  return api.patch<ChapterUpdateOut>(`/chapters/${chapterId}`, body, query);
+}
 
 export type StreamChapterCallbacks = {
   onToken: (token: string) => void;

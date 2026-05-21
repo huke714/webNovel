@@ -6,10 +6,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Book, Chapter, Character, Foreshadowing, Volume, WorldSetting
+from app.models import Book, Chapter, Character, Volume, WorldSetting
 from app.services.character_roster import (
     ensure_story_cast,
     format_character_roster,
@@ -42,10 +42,7 @@ from app.workflows.outline.chapter_defs import (
     generate_arc_chapter_defs,
     sanitize_chapter_outline,
 )
-from app.workflows.outline.foreshadowing import (
-    generate_foreshadowings_for_plan,
-    persist_outline_foreshadowings,
-)
+from app.services.outline_foreshadowing import refresh_book_foreshadowings
 from webnovel_model_router import ModelRouter
 
 PLAN_META_KEY = "outline_plan"
@@ -359,15 +356,15 @@ async def generate_outline_plan_step(
             for m in (plan.get("arcs") or [])
             if isinstance(m, dict) and (a := chapter_arc_from_metadata(m))
         ]
-        await db.execute(delete(Foreshadowing).where(Foreshadowing.book_id == book_id))
-        defs = await generate_foreshadowings_for_plan(
+        fs_count = await refresh_book_foreshadowings(
+            db,
+            book_id,
             router,
             book,
             chapter_count=target,
             arcs=plan_arcs,
             logic_text=logic_text,
         )
-        fs_count = await persist_outline_foreshadowings(db, book_id, defs)
         plan["foreshadowings_count"] = fs_count
 
     save_outline_plan(book, plan)

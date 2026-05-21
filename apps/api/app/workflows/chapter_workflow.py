@@ -11,12 +11,16 @@ from app.models import Book, Chapter
 from app.services.chapter_outline_sync import sync_chapter_outline_from_content
 from app.services.chapter_stage_context import build_slow_chapter_context
 from app.services.chapter_title import generate_chapter_title_from_content
-from app.services.consistency import ConsistencyService
+from app.services.chapter_diagnosis import ChapterDiagnosisService
+from app.services.chapter_diagnosis.issue_utils import (
+    compute_health_score,
+    diagnosis_to_consistency,
+    diagnosis_to_pace,
+)
 from app.services.generation_state import merge_generation_meta
 from app.services.memory import MemoryService
-from app.services.pace_service import PaceService
 from webnovel_model_router import ModelRouter
-from webnovel_shared.schemas import ChapterGenerateRequest, ChapterGenerateResult
+from webnovel_shared.schemas import ChapterGenerateRequest, ChapterGenerateResult, PaceMetrics
 
 logger = logging.getLogger(__name__)
 
@@ -93,44 +97,58 @@ async def apply_generation_result(
         run_status="completed",
         last_error="",
     )
-    consistency = ConsistencyService(db, router)
-    final_text, issues, auto_fixed = await consistency.check_fix_and_persist(
-        chapter, book_id, chapter_id, result.content, auto_fix_blocking=True
-    )
-    result.content = final_text
-    chapter.content = final_text
-    chapter.generation_meta = merge_generation_meta(
-        chapter.generation_meta,
-        consistency_auto_fixed=auto_fixed,
-        consistency_issues=[i.model_dump() for i in issues],
-    )
-    result.consistency_issues = issues
-    result.consistency_auto_fixed = auto_fixed
-    pace = PaceService(db, router)
+    diagnosis = ChapterDiagnosisService(db, router)
     try:
         (
             final_text,
-            pace_issues,
-            pace_metrics,
-            pace_auto_fixed,
-            pace_repair_attempts,
-        ) = await pace.check_fix_and_persist(
+            diag_issues,
+            diag_metrics,
+            diag_auto_fixed,
+            diag_repair_attempts,
+        ) = await diagnosis.check_fix_and_persist(
             chapter,
             book_id,
             chapter_id,
-            final_text,
+            result.content,
             slow_brake=slow_brake,
             auto_fix_blocking=True,
         )
         result.content = final_text
         chapter.content = final_text
-        result.pace_issues = pace_issues
-        result.pace_metrics = pace_metrics
-        result.pace_passed = not any(i.severity == "block" for i in pace_issues)
-        result.pace_auto_fixed = pace_auto_fixed
-        result.pace_repair_attempts = pace_repair_attempts
+        consistency_legacy = [diagnosis_to_consistency(i) for i in diag_issues if i.rule_id.startswith("consistency.")]
+        pace_legacy = [diagnosis_to_pace(i) for i in diag_issues if i.rule_id.startswith("pace.")]
+        chapter.generation_meta = merge_generation_meta(
+            chapter.generation_meta,
+            consistency_auto_fixed=diag_auto_fixed,
+            consistency_issues=[i.model_dump() for i in consistency_legacy],
+            pace_auto_fixed=diag_auto_fixed,
+            pace_repair_attempts=diag_repair_attempts,
+        )
+        result.consistency_issues = consistency_legacy
+        result.consistency_auto_fixed = diag_auto_fixed
+        result.pace_issues = pace_legacy
+        result.pace_metrics = PaceMetrics(
+            word_count=diag_metrics.word_count,
+            conflict_hits=diag_metrics.conflict_hits,
+            hook_hits=diag_metrics.hook_hits,
+            shuangdian_hits=diag_metrics.shuangdian_hits,
+            dialogue_ratio=diag_metrics.dialogue_ratio,
+            environment_ratio=diag_metrics.environment_ratio,
+            inner_monologue_ratio=diag_metrics.inner_monologue_ratio,
+            longest_flat_segment=diag_metrics.longest_flat_segment,
+            rule_score=diag_metrics.rule_score,
+        )
+        result.pace_passed = not any(i.severity == "error" for i in diag_issues)
+        result.pace_auto_fixed = diag_auto_fixed
+        result.pace_repair_attempts = diag_repair_attempts
+        result.diagnosis_issues = diag_issues
+        result.diagnosis_metrics = diag_metrics
+        result.diagnosis_score = compute_health_score(diag_issues)
+        result.diagnosis_passed = result.pace_passed
+        result.diagnosis_auto_fixed = diag_auto_fixed
+        result.diagnosis_repair_attempts = diag_repair_attempts
     except Exception as e:
-        logger.warning("pace check/fix failed chapter_id=%s: %s", chapter_id, e)
+        logger.warning("chapter diagnosis failed chapter_id=%s: %s", chapter_id, e)
     if (chapter.content or "").strip():
         try:
             await sync_chapter_outline_from_content(

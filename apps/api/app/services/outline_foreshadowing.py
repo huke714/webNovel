@@ -1,8 +1,31 @@
-"""Foreshadowing normalization and persistence helpers."""
+"""伏笔：规范化、LLM 生成与落库。
+
+生成来源（三路径）：
+1. **一次性全书大纲**（`outline_generate.generate_outline_for_book`）：与分卷章纲同一次 LLM，
+   从响应 JSON 的 `foreshadowings` 字段解析。
+2. **分阶段大纲计划**（`outline_plan.generate_outline_plan_step`）：全部阶段完成后，
+   调用 `refresh_book_foreshadowings` 单独请求 `outline_foreshadowings.j2`。
+3. **大纲修订**（`outline_revision.revise_outline_for_book`）：修订 prompt 附带 `foreshadowings`；
+   全书修订用 `replace_book_foreshadowings`，局部修订用 `merge_tail_foreshadowings`。
+"""
 
 from __future__ import annotations
 
+import logging
 import uuid
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import Book
+    from app.services.outline_arc_plan import ChapterArc
+    from webnovel_model_router import ModelRouter
+
+logger = logging.getLogger(__name__)
+
+FORESHADOWING_LLM_TEMPERATURE = 0.35
+
 
 def normalize_foreshadowing_entries(data: dict) -> list[dict]:
     raw = data.get("foreshadowings")
@@ -35,8 +58,38 @@ def normalize_foreshadowing_entries(data: dict) -> list[dict]:
     return out
 
 
+async def generate_foreshadowings_for_plan(
+    router: ModelRouter,
+    book: Book,
+    *,
+    chapter_count: int,
+    arcs: list[ChapterArc],
+    logic_text: str,
+) -> list[dict]:
+    """按阶段结构与叙事逻辑，单独 LLM 生成全书级伏笔（3–8 条）。"""
+    from app.services.outline_arc_plan import normalize_arcs_for_generation
+    from app.services.outline_llm import call_outline_llm
+    from webnovel_prompts import PromptTemplate, render_template
+
+    normalized = normalize_arcs_for_generation(arcs)
+    prompt = render_template(
+        PromptTemplate.OUTLINE_FORESHADOWINGS,
+        title=book.title,
+        logline=book.logline,
+        narrative_logic_text=logic_text,
+        chapter_count=chapter_count,
+        chapter_arcs=normalized,
+    )
+    try:
+        data = await call_outline_llm(router, prompt, temperature=FORESHADOWING_LLM_TEMPERATURE)
+        return normalize_foreshadowing_entries(data)
+    except Exception as e:
+        logger.warning("foreshadowing plan failed: %s", e)
+        return []
+
+
 async def persist_outline_foreshadowings(
-    db,
+    db: AsyncSession,
     book_id: uuid.UUID,
     foreshadowing_defs: list[dict],
 ) -> int:
@@ -73,13 +126,39 @@ async def persist_outline_foreshadowings(
     return created
 
 
+async def refresh_book_foreshadowings(
+    db: AsyncSession,
+    book_id: uuid.UUID,
+    router: ModelRouter,
+    book: Book,
+    *,
+    chapter_count: int,
+    arcs: list[ChapterArc],
+    logic_text: str,
+) -> int:
+    """清空本书伏笔后，按计划结构重新生成并落库。"""
+    from sqlalchemy import delete
+
+    from app.models import Foreshadowing
+
+    await db.execute(delete(Foreshadowing).where(Foreshadowing.book_id == book_id))
+    defs = await generate_foreshadowings_for_plan(
+        router,
+        book,
+        chapter_count=chapter_count,
+        arcs=arcs,
+        logic_text=logic_text,
+    )
+    return await persist_outline_foreshadowings(db, book_id, defs)
+
+
 async def merge_tail_foreshadowings(
-    db,
+    db: AsyncSession,
     book_id: uuid.UUID,
     data: dict,
     from_order_index: int,
 ) -> int:
-    """Keep earlier foreshadowings, replace tail/open foreshadowings."""
+    """保留已回收 / 埋设早于修订起点的伏笔，替换尾部开放伏笔。"""
     from sqlalchemy import delete, select
 
     from app.models import Chapter, Foreshadowing
@@ -115,7 +194,7 @@ async def merge_tail_foreshadowings(
 
 
 async def replace_book_foreshadowings(
-    db,
+    db: AsyncSession,
     book_id: uuid.UUID,
     data: dict,
 ) -> int:

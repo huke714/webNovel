@@ -1,0 +1,23 @@
+id: suspense
+label: 悬疑推理
+inherits:
+  - base_webnovel
+genre_keywords:
+  - 悬疑
+  - 推理
+weights:
+  hook: 1.25
+  payoff: 0.85
+  conflict: 0.9
+config_patch:
+  style: 悬念推理
+  pace: medium
+  conflict_ratio: 0.55
+  hook_density: 0.88
+  plot_drive:
+    - 信息控制
+    - 伏笔埋设
+    - 推理链条
+  rhythm_rules:
+    - 每章必须新增线索、误导或嫌疑变化
+    - 章末钩子优先使用新证据或身份疑点

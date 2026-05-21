@@ -1,0 +1,20 @@
+id: light_novel
+label: 轻小说
+inherits:
+  - base_webnovel
+genre_keywords:
+  - 轻小说
+  - 日常
+weights:
+  character: 1.2
+  conflict: 0.75
+config_patch:
+  style: 角色互动
+  pace: medium
+  dialogue_ratio: 0.62
+  conflict_ratio: 0.42
+  hook_density: 0.65
+  plot_drive:
+    - 人设互动
+    - 日常事件
+    - 角色魅力

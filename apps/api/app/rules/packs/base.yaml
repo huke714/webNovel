@@ -1,0 +1,17 @@
+id: base_webnovel
+label: 通用网文
+inherits: []
+genre_keywords: []
+weights:
+  plot: 1.0
+  conflict: 1.0
+  payoff: 1.0
+  hook: 1.0
+  pacing: 1.0
+  style: 1.0
+  character: 1.0
+  world: 1.0
+config_patch:
+  rhythm_rules:
+    - 每章必须推进剧情
+    - 每章结尾必须有钩子

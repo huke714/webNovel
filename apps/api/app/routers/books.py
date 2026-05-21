@@ -19,6 +19,7 @@ from webnovel_shared.schemas import (
     BookOut,
     BookRuleAnalyticsChapter,
     BookRuleAnalyticsOut,
+    RulePackOut,
     BookUpdate,
     GenreCatalogOut,
     GenreItem,
@@ -40,6 +41,7 @@ from app.services.book_export import (
 from app.services.genre_suggest import suggest_genre
 from app.services.title_suggest import suggest_titles
 from app.services.outline_manage import purge_book_for_delete
+from app.services.chapter_diagnosis import ChapterDiagnosisService, DIAGNOSIS_VERSION
 from app.services.novel_rule_engine import (
     RULE_ENGINE_VERSION,
     auto_build_and_save_novel_config,
@@ -260,6 +262,17 @@ async def auto_build_book_novel_config(
     return config
 
 
+@router.get("/{book_id}/diagnosis/rule-pack", response_model=RulePackOut)
+async def get_book_diagnosis_rule_pack(
+    book_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    book = await _get_book(db, book_id, user.id)
+    svc = ChapterDiagnosisService(db)
+    return svc.rule_pack_for_book(book)
+
+
 @router.get("/{book_id}/rule-analytics", response_model=BookRuleAnalyticsOut)
 async def get_book_rule_analytics(
     book_id: uuid.UUID,
@@ -285,12 +298,18 @@ async def get_book_rule_analytics(
         has_content = bool((ch.content or "").strip())
         if has_content:
             generated_count += 1
-        issues_raw = meta.get("pace_issues") if isinstance(meta, dict) else []
-        issues = [i for i in issues_raw if isinstance(i, dict)] if isinstance(issues_raw, list) else []
-        checked = bool(meta.get("rule_engine_version")) if isinstance(meta, dict) else False
+        snap = meta.get("diagnosis_snapshot") if isinstance(meta, dict) else None
+        if isinstance(snap, dict) and snap.get("issues"):
+            issues = [i for i in snap["issues"] if isinstance(i, dict)]
+            checked = bool(snap.get("checked_at") or meta.get("rule_engine_version"))
+            pace_passed = bool(snap.get("passed", True))
+        else:
+            issues_raw = meta.get("pace_issues") if isinstance(meta, dict) else []
+            issues = [i for i in issues_raw if isinstance(i, dict)] if isinstance(issues_raw, list) else []
+            checked = bool(meta.get("rule_engine_version")) if isinstance(meta, dict) else False
+            pace_passed = bool(meta.get("pace_passed", True)) if isinstance(meta, dict) else True
         if checked:
             checked_count += 1
-        pace_passed = bool(meta.get("pace_passed", True)) if isinstance(meta, dict) else True
         if checked and pace_passed:
             passed_count += 1
         blocking = 0
@@ -298,12 +317,17 @@ async def get_book_rule_analytics(
         for issue in issues:
             category = str(issue.get("category") or "unknown")
             severity = str(issue.get("severity") or "warn")
+            if severity == "error":
+                severity = "block"
             issue_counts[category] = issue_counts.get(category, 0) + 1
             severity_counts[severity] = severity_counts.get(severity, 0) + 1
-            if severity == "block":
+            if severity in ("block", "error"):
                 blocking += 1
-            elif severity == "warn":
+            elif severity in ("warn", "warning"):
                 warning += 1
+        diag_ver = str(snap.get("version") or "") if isinstance(snap, dict) else ""
+        legacy_ver = str(meta.get("rule_engine_version") or "") if isinstance(meta, dict) else ""
+        version_label = diag_ver or legacy_ver
         row = BookRuleAnalyticsChapter(
             chapter_id=ch.id,
             order_index=ch.order_index,
@@ -314,12 +338,14 @@ async def get_book_rule_analytics(
             issue_count=len(issues),
             blocking_count=blocking,
             warning_count=warning,
-            rule_engine_version=str(meta.get("rule_engine_version") or "") if isinstance(meta, dict) else "",
+            rule_engine_version=version_label,
         )
         rows.append(row)
         if has_content and not checked:
             unchecked.append(row)
-        if checked and row.rule_engine_version != RULE_ENGINE_VERSION:
+        if checked and diag_ver and diag_ver != DIAGNOSIS_VERSION:
+            mismatched.append(row)
+        elif checked and not diag_ver and legacy_ver and legacy_ver != RULE_ENGINE_VERSION:
             mismatched.append(row)
 
     pass_rate = passed_count / checked_count if checked_count else 0.0

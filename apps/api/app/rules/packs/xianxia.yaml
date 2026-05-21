@@ -1,0 +1,11 @@
+id: xianxia
+label: 仙侠
+inherits:
+  - xuanhuan
+genre_keywords:
+  - 仙侠
+config_patch:
+  environment_ratio: 0.1
+  rhythm_rules:
+    - 每章需体现修行体系或因果约束
+    - 每5章至少一次境界、法宝或地图层级变化

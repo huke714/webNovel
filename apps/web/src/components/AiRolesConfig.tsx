@@ -161,7 +161,7 @@ export function AiRolesConfig({ onSaved, embedded }: Props) {
           onChange={(e) => setEnabled(e.target.checked)}
           disabled={saving}
         />
-        启用多 AI 评审
+        启用连续性联合评审
       </label>
 
       <div className="ai-roles-footer">

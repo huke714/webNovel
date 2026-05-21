@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { Chapter } from "@webnovel/shared";
+import { BusyButton } from "@/components/ActionStatus";
 
 const STRIP_MAX = 12;
 
@@ -13,14 +14,55 @@ export function chapterLabel(ch: Chapter) {
 
 type NavigatorProps = {
   chapters: Chapter[];
-  activeId: string;
+  activeId?: string;
   onSelect: (ch: Chapter) => void;
   /** 生成进行中时禁止切换到其它章 */
   lockOtherChapters?: boolean;
+  onAddChapter?: () => void | Promise<void>;
+  addChapterBusy?: boolean;
+  addChapterDisabled?: boolean;
 };
 
+function ChapterNavAddButton({
+  onAddChapter,
+  busy,
+  disabled,
+  className = "",
+}: {
+  onAddChapter: () => void | Promise<void>;
+  busy?: boolean;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <BusyButton
+      type="button"
+      className={`btn chapter-nav-add${className ? ` ${className}` : ""}`}
+      aria-label="新增章节"
+      title="在末尾新增一章"
+      disabled={disabled}
+      busy={busy}
+      busyLabel="添加中…"
+      onClick={() => void onAddChapter()}
+    >
+      <span className="chapter-nav-add-icon" aria-hidden>
+        +
+      </span>
+      <span className="chapter-nav-add-label">新增章节</span>
+    </BusyButton>
+  );
+}
+
 /** 写作页：章节切换（多章时用下拉 + 可滚动列表，避免按钮平铺堆叠） */
-export function ChapterNavigator({ chapters, activeId, onSelect, lockOtherChapters }: NavigatorProps) {
+export function ChapterNavigator({
+  chapters,
+  activeId = "",
+  onSelect,
+  lockOtherChapters,
+  onAddChapter,
+  addChapterBusy,
+  addChapterDisabled,
+}: NavigatorProps) {
   const sorted = useMemo(
     () => [...chapters].sort((a, b) => a.order_index - b.order_index),
     [chapters]
@@ -28,6 +70,7 @@ export function ChapterNavigator({ chapters, activeId, onSelect, lockOtherChapte
   const activeIndex = sorted.findIndex((c) => c.id === activeId);
   const compact = sorted.length > STRIP_MAX;
   const [listOpen, setListOpen] = useState(compact);
+  const addDisabled = addChapterDisabled || addChapterBusy;
 
   const trySelect = (ch: Chapter) => {
     if (lockOtherChapters && ch.id !== activeId) return;
@@ -40,7 +83,18 @@ export function ChapterNavigator({ chapters, activeId, onSelect, lockOtherChapte
     trySelect(sorted[next]);
   };
 
-  if (!sorted.length) return null;
+  if (!sorted.length) {
+    if (!onAddChapter) return null;
+    return (
+      <div className="chapter-nav">
+        <ChapterNavAddButton
+          onAddChapter={onAddChapter}
+          busy={addChapterBusy}
+          disabled={addDisabled}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="chapter-nav">
@@ -83,11 +137,19 @@ export function ChapterNavigator({ chapters, activeId, onSelect, lockOtherChapte
         <span className="chapter-nav-meta">
           第 {activeIndex >= 0 ? activeIndex + 1 : "—"} / {sorted.length} 章
         </span>
+        {onAddChapter ? (
+          <ChapterNavAddButton
+            onAddChapter={onAddChapter}
+            busy={addChapterBusy}
+            disabled={addDisabled}
+            className="chapter-nav-add--toolbar"
+          />
+        ) : null}
         {compact ? (
           <button
             type="button"
             className="btn btn-ghost"
-            style={{ fontSize: "0.75rem", marginLeft: "auto" }}
+            style={{ fontSize: "0.75rem", marginLeft: onAddChapter ? undefined : "auto" }}
             onClick={() => setListOpen((o) => !o)}
           >
             {listOpen ? "收起列表" : "章节列表"}
@@ -115,6 +177,13 @@ export function ChapterNavigator({ chapters, activeId, onSelect, lockOtherChapte
               </button>
             );
           })}
+          {onAddChapter ? (
+            <ChapterNavAddButton
+              onAddChapter={onAddChapter}
+              busy={addChapterBusy}
+              disabled={addDisabled}
+            />
+          ) : null}
         </div>
       )}
 
@@ -145,6 +214,15 @@ export function ChapterNavigator({ chapters, activeId, onSelect, lockOtherChapte
               </button>
             );
           })}
+          {onAddChapter ? (
+            <div className="chapter-nav-list-add">
+              <ChapterNavAddButton
+                onAddChapter={onAddChapter}
+                busy={addChapterBusy}
+                disabled={addDisabled}
+              />
+            </div>
+          ) : null}
         </div>
       )}
     </div>

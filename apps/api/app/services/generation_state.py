@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from webnovel_shared.schemas import ChapterGenerationMeta
+from webnovel_shared.schemas import ChapterGenerationMeta, DiagnosisSnapshotMeta
 
 
 def now_iso() -> str:
@@ -35,6 +35,11 @@ def merge_generation_meta(
     rule_engine_version: str | None = None,
     last_regenerate_mode: str | None = None,
     last_user_feedback: str | None = None,
+    diagnosis_snapshot: DiagnosisSnapshotMeta | dict[str, Any] | None = None,
+    diagnosis_auto_fixed: bool | None = None,
+    reference_synced_at: str | None = None,
+    reference_summary_synced: bool | None = None,
+    reference_outline_synced: bool | None = None,
 ) -> dict[str, Any]:
     meta = coerce_generation_meta(raw)
     if phase is not None:
@@ -81,4 +86,20 @@ def merge_generation_meta(
         meta.last_regenerate_mode = last_regenerate_mode
     if last_user_feedback is not None:
         meta.last_user_feedback = last_user_feedback
-    return meta.model_dump()
+    if diagnosis_snapshot is not None:
+        if isinstance(diagnosis_snapshot, DiagnosisSnapshotMeta):
+            meta.diagnosis_snapshot = diagnosis_snapshot
+        else:
+            meta.diagnosis_snapshot = DiagnosisSnapshotMeta.model_validate(diagnosis_snapshot)
+    if diagnosis_auto_fixed is not None:
+        meta.diagnosis_auto_fixed = diagnosis_auto_fixed
+    if reference_synced_at is not None:
+        meta.reference_synced_at = reference_synced_at
+    if reference_summary_synced is not None:
+        meta.reference_summary_synced = reference_summary_synced
+    if reference_outline_synced is not None:
+        meta.reference_outline_synced = reference_outline_synced
+    dumped = meta.model_dump()
+    if diagnosis_snapshot is not None and meta.diagnosis_snapshot is not None:
+        dumped["diagnosis_snapshot"] = meta.diagnosis_snapshot.model_dump()
+    return dumped

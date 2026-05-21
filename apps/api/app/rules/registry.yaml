@@ -1,0 +1,33 @@
+# User-visible diagnosis rule catalog (executors wired in pace_engine / consistency LLM).
+version: diagnosis-rules-1
+rules:
+  - id: pace.empty_content
+    dimension: plot
+    priority: 5
+    severity_default: error
+    executor: deterministic
+  - id: pace.missing_progress
+    dimension: plot
+    priority: 15
+    severity_default: error
+    executor: deterministic
+  - id: pace.missing_conflict
+    dimension: conflict
+    priority: 18
+    severity_default: error
+    executor: deterministic
+  - id: pace.weak_hook
+    dimension: hook
+    priority: 35
+    severity_default: warning
+    executor: deterministic
+  - id: consistency.timeline
+    dimension: timeline
+    priority: 12
+    severity_default: error
+    executor: llm
+  - id: consistency.character
+    dimension: character
+    priority: 16
+    severity_default: error
+    executor: llm

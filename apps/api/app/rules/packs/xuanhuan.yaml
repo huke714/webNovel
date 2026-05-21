@@ -1,0 +1,23 @@
+id: xuanhuan
+label: 玄幻
+inherits:
+  - male_frequency
+genre_keywords:
+  - 玄幻
+  - 修真
+weights:
+  payoff: 1.2
+  world: 1.1
+config_patch:
+  style: 升级爽文
+  plot_drive:
+    - 升级成长
+    - 境界突破
+    - 战斗反馈
+  shuangdian:
+    - 升级
+    - 越级战斗
+    - 获得宝物
+  rhythm_rules:
+    - 每章必须有修炼、战斗、资源或势力层面的进展
+    - 每3章至少一次力量反馈

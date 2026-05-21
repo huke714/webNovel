@@ -75,6 +75,112 @@ export type PaceReportOut = {
   content: string | null;
 };
 
+export type DiagnosisIssue = {
+  id: string;
+  rule_id: string;
+  dimension: string;
+  severity: string;
+  category: string;
+  message: string;
+  suggestion: string;
+  span_hint: string;
+  source: string;
+  priority: number;
+  fixable: boolean;
+};
+
+export type DiagnosisMetrics = {
+  word_count: number;
+  dialogue_ratio: number;
+  environment_ratio: number;
+  inner_monologue_ratio: number;
+  conflict_hits: number;
+  hook_hits: number;
+  shuangdian_hits: number;
+  longest_flat_segment: number;
+  rule_score: number;
+  dimension_scores: Record<string, number>;
+};
+
+export type DiagnosisSnapshotMeta = {
+  version: string;
+  issues: DiagnosisIssue[];
+  metrics: DiagnosisMetrics;
+  insights?: DiagnosisInsight[];
+  score: number;
+  passed: boolean;
+  has_blocking: boolean;
+  checked_at: string | null;
+  content_hash: string;
+  summary: string;
+  auto_fixed: boolean;
+  repair_attempts: number;
+  rule_pack_id?: string;
+  rule_pack_label?: string;
+  rule_pack_ids?: string[];
+};
+
+export type DiagnosisReportOut = {
+  chapter_id: string;
+  issues: DiagnosisIssue[];
+  metrics: DiagnosisMetrics;
+  insights?: DiagnosisInsight[];
+  score: number;
+  passed: boolean;
+  has_blocking: boolean;
+  summary: string;
+  version: string;
+  auto_fixed: boolean;
+  repair_attempts: number;
+  content: string | null;
+  rule_pack_id?: string;
+  rule_pack_label?: string;
+};
+
+export type DiagnosisFixRequest = {
+  issue_ids: string[];
+  severity_filter: string;
+  auto_apply: boolean;
+};
+
+export type DiagnosisInsight = {
+  plugin_id: string;
+  title: string;
+  dimension: string;
+  summary: string;
+  data: Record<string, unknown>;
+};
+
+export type RulePackOut = {
+  pack_id: string;
+  pack_label: string;
+  pack_ids: string[];
+  weights: Record<string, number>;
+  rules_version: string;
+};
+
+export type DiagnosisFixPreviewRequest = {
+  issue_id: string;
+};
+
+export type DiagnosisFixPreviewOut = {
+  chapter_id: string;
+  issue_id: string;
+  rule_id: string;
+  original_span: string;
+  proposed_span: string;
+  change_summary: string;
+  chapter_before: string;
+  chapter_after: string;
+  span_start: number;
+  span_end: number;
+};
+
+export type DiagnosisFixApplyRequest = {
+  issue_id: string;
+  chapter_after?: string | null;
+};
+
 export type BookRuleAnalyticsChapter = {
   chapter_id: string;
   order_index: number;
@@ -116,6 +222,17 @@ export type ChapterOutlineSnapshot = {
   chapter_card: ChapterCard;
 };
 
+export type ChapterReferenceSyncOut = {
+  summary_updated: boolean;
+  outline_synced: boolean;
+  message: string;
+};
+
+export type ChapterUpdateOut = {
+  chapter: Chapter;
+  reference_sync?: ChapterReferenceSyncOut | null;
+};
+
 export type ChapterGenerationMeta = {
   state: {
     phase: string;
@@ -136,6 +253,11 @@ export type ChapterGenerationMeta = {
   pace_checked_at: string | null;
   pace_repair_attempts: number;
   rule_engine_version: string;
+  diagnosis_snapshot?: DiagnosisSnapshotMeta | null;
+  diagnosis_auto_fixed?: boolean;
+  reference_synced_at?: string | null;
+  reference_summary_synced?: boolean;
+  reference_outline_synced?: boolean;
   last_regenerate_mode: string;
   last_user_feedback: string;
 };
@@ -162,6 +284,12 @@ export type ChapterGenerateResult = {
   pace_passed: boolean;
   pace_auto_fixed: boolean;
   pace_repair_attempts: number;
+  diagnosis_issues?: DiagnosisIssue[];
+  diagnosis_metrics?: DiagnosisMetrics;
+  diagnosis_score?: number;
+  diagnosis_passed?: boolean;
+  diagnosis_auto_fixed?: boolean;
+  diagnosis_repair_attempts?: number;
 };
 
 export type ConsistencyReportOut = {
@@ -207,6 +335,29 @@ export type OutlinePlanOut = {
   updated_at?: string | null;
 };
 
+export type OutlineGenerateOut = {
+  message: string;
+  chapter_count: number;
+  replaced: boolean;
+  target_chapter_count?: number | null;
+};
+
+export type OutlinePlanStepGenerateOut = {
+  message: string;
+  step_index: number;
+  start: number;
+  end: number;
+  generated_count: number;
+  removed_in_stage?: number;
+  preserved_prior_count?: number;
+  preserve_prior_chapters?: boolean;
+  book_chapter_count: number;
+  target_chapter_count?: number | null;
+  all_steps_done?: boolean;
+  foreshadowings_count?: number;
+  plan?: OutlinePlanOut | null;
+};
+
 export type Foreshadowing = {
   id: string;
   book_id: string;
@@ -230,9 +381,12 @@ export type ReviewerVerdict = {
   ok: boolean;
   overall_score: number;
   summary: string;
-  dimensions: { dimension: string; score: number; details: string; passed: boolean }[];
+  dimensions: { dimension: string; score: number; max_score?: number; details: string; passed: boolean }[];
   suggestions: string[];
   error: string;
+  continuity_sections?: Record<string, Record<string, unknown>>;
+  top_issue?: string;
+  rewrite_recommendation?: string;
 };
 
 export type PeerReviewReport = {
@@ -242,6 +396,17 @@ export type PeerReviewReport = {
   consensus_score: number;
   reviews: ReviewerVerdict[];
   merged_suggestions: string[];
+};
+
+export type PeerReviewSynthesizeRequest = {
+  report: PeerReviewReport;
+  content?: string | null;
+};
+
+export type CreatorInterpretationOut = {
+  interpretation: string;
+  provider?: string;
+  model?: string;
 };
 
 export type PolishLevel = "l1" | "l2" | "l3" | "l4";

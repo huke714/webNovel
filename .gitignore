@@ -17,3 +17,4 @@ data/ai_secrets.json
 *.log
 .DS_Store
 chroma_data/
+.claude/settings.local.json

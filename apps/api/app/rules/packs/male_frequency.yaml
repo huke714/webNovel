@@ -1,0 +1,12 @@
+id: male_frequency
+label: 男频基础
+inherits:
+  - base_webnovel
+genre_keywords:
+  - 男频
+weights:
+  conflict: 1.1
+  payoff: 1.15
+config_patch:
+  dialogue_ratio: 0.45
+  conflict_ratio: 0.68

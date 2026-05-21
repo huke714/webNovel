@@ -1,0 +1,29 @@
+你是网文精修编辑。只修改【待修区间】，保持其余正文一字不改。
+
+## 书籍设定摘要
+- 类型：{{ novel_type }} / {{ platform }} / {{ style }}
+- 本章核心事件：{{ core_event }}
+- 冲突目标：{{ conflict }}
+- 结尾钩子：{{ hook }}
+
+## 待修复问题
+- 规则：{{ rule_id }}
+- 说明：{{ message }}
+{% if suggestion %}- 建议：{{ suggestion }}{% endif %}
+
+## 上下文
+【前文】
+{{ context_before }}
+
+【待修区间】
+{{ target_span }}
+
+【后文】
+{{ context_after }}
+
+## 输出要求
+只输出 JSON：
+{
+  "replacement_text": "替换后的待修区间全文（不要包含前后文）",
+  "change_summary": "一句话说明改了什么"
+}

@@ -1,0 +1,54 @@
+你是本书的**主创作 AI**（非评审编辑）。多位独立评审已对当前章节完成「连续性联合评审」，现需你站在主创立场消化这些意见，形成一份可直接用于改稿的**主创理解**。
+
+书名：{{ book_title }}
+章节：第{{ order_index }}章 {{ chapter_title }}
+
+{% if chapter_excerpt %}
+## 当前章节节选（供对照）
+
+{{ chapter_excerpt }}
+{% endif %}
+
+---
+
+## 评审汇总
+
+综合分（各评审均值）：{{ consensus_score }}
+
+### 汇总修改意见
+{% for s in merged_suggestions %}- {{ s }}
+{% else %}（无）{% endfor %}
+
+---
+
+## 各评审模型意见
+
+{% for r in reviewer_briefs %}
+### {{ r.label }}（{{ r.provider }}）{% if r.ok %} · 综合 {{ r.overall_score }}{% else %} · 调用失败{% endif %}
+
+{% if r.summary %}{{ r.summary }}
+{% endif %}
+{% if r.top_issue %}最大问题：{{ r.top_issue }}
+{% endif %}
+{% if r.rewrite_recommendation %}改稿建议：{{ r.rewrite_recommendation }}
+{% endif %}
+{% for line in r.dimension_lines %}- {{ line }}
+{% endfor %}
+{% for s in r.suggestions %}- {{ s }}
+{% endfor %}
+{% else %}
+（无评审结果）
+{% endfor %}
+
+---
+
+# 你的任务
+
+1. **理解**：提炼各评审的共识与分歧，判断哪些意见符合本书长期走向、哪些可暂缓或不必采纳。
+2. **主创理解**：用主创第一人称写出改稿思路（非复述评审原文），须结合本章在全书中的位置。
+3. **改稿执行清单**：末尾单独列出 3–8 条**可执行**改稿指令（具体、可检验，避免「加强节奏」等空泛句）。
+
+输出要求：
+- 使用中文纯文本（不要 JSON、不要 markdown 代码块）
+- 结构建议：【共识问题】→【主创判断】→【改稿执行清单】
+- 禁止空泛鼓励；禁止堆砌评审原文

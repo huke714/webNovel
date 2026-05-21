@@ -52,6 +52,8 @@ async def clear_chapter_content_and_sync(
         "pace_checked_at",
         "pace_repair_attempts",
         "rule_engine_version",
+        "diagnosis_snapshot",
+        "diagnosis_auto_fixed",
         "model_id",
         "prompt_hash",
         "token_usage",

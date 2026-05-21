@@ -391,7 +391,7 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
                     </label>
                   </div>
                   <p style={{ margin: "0.25rem 0 0", fontSize: "0.72rem", color: "var(--muted)" }}>
-                    章节推进卡会注入正文生成，并参与规则引擎 V2 的节奏检查与一键修订。
+                    章节推进卡会注入正文生成，并参与 AI 章节诊断的节奏与设定检查。
                   </p>
                   <div className="outline-catalog-form-actions">
                     <BusyButton

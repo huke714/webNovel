@@ -1,0 +1,20 @@
+根据本章正文撰写**章节摘要**，供后续章节生成时作为短程记忆引用。人物姓名必须与名册一致。
+
+## 人物名册
+{% if protagonist_name %}
+主角：{{ protagonist_name }}
+{% endif %}
+{% for r in character_roster %}
+- {{ r.name }}{% if r.is_protagonist %}（主角）{% endif %}
+{% endfor %}
+
+## 本章
+- 第 {{ order_index }} 章 · {{ title }}
+
+## 正文
+{{ content }}
+
+请只输出 JSON：
+{
+  "summary": "200字左右本章摘要：写清主要事件、人物行动、局势变化与章末状态；禁止剧透后续章节；人物名与名册一致"
+}

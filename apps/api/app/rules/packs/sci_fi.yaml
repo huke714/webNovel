@@ -1,0 +1,19 @@
+id: sci_fi
+label: 科幻
+inherits:
+  - male_frequency
+genre_keywords:
+  - 科幻
+  - 星际
+weights:
+  world: 1.2
+  plot: 1.05
+config_patch:
+  style: 科幻冒险
+  plot_drive:
+    - 科技规则
+    - 探索发现
+    - 生存压力
+  rhythm_rules:
+    - 每章必须揭示或利用一条世界/科技规则
+    - 每3章至少一次局势升级

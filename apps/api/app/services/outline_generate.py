@@ -28,6 +28,7 @@ from app.services.outline_digest import (
     summarize_planned_chapters as _summarize_planned_chapters,
 )
 from app.services.outline_foreshadowing import (
+    generate_foreshadowings_for_plan,
     normalize_foreshadowing_entries as _normalize_foreshadowing_entries,
     persist_outline_foreshadowings as _persist_outline_foreshadowings,
 )
@@ -424,31 +425,6 @@ async def _generate_outline_by_arcs(
     return chapter_defs[:chapter_count]
 
 
-async def _generate_foreshadowings_for_plan(
-    router: ModelRouter,
-    book: Book,
-    *,
-    chapter_count: int,
-    arcs: list[ChapterArc],
-    logic_text: str,
-) -> list[dict]:
-    normalized = normalize_arcs_for_generation(arcs)
-    prompt = render_template(
-        PromptTemplate.OUTLINE_FORESHADOWINGS,
-        title=book.title,
-        logline=book.logline,
-        narrative_logic_text=logic_text,
-        chapter_count=chapter_count,
-        chapter_arcs=normalized,
-    )
-    try:
-        data = await _call_outline_llm(router, prompt, temperature=0.35)
-        return _normalize_foreshadowing_entries(data)
-    except Exception as e:
-        logger.warning("foreshadowing plan failed: %s", e)
-        return []
-
-
 async def generate_outline_for_book(
     db: AsyncSession,
     book_id: uuid.UUID,
@@ -506,7 +482,7 @@ async def generate_outline_for_book(
             logic_text=logic_text,
             user_feedback=feedback,
         )
-        foreshadowing_defs = await _generate_foreshadowings_for_plan(
+        foreshadowing_defs = await generate_foreshadowings_for_plan(
             router,
             book,
             chapter_count=effective_count,
@@ -583,29 +559,3 @@ def sanitize_chapter_outline(
     """Public compatibility wrapper for chapter outline cleanup."""
     return _sanitize_chapter_outline(chapter_data, names, protagonist)
 
-
-async def generate_foreshadowings_for_plan(
-    router: ModelRouter,
-    book: Book,
-    *,
-    chapter_count: int,
-    arcs: list[ChapterArc],
-    logic_text: str,
-) -> list[dict]:
-    """Public compatibility wrapper for plan-level foreshadowing generation."""
-    return await _generate_foreshadowings_for_plan(
-        router,
-        book,
-        chapter_count=chapter_count,
-        arcs=arcs,
-        logic_text=logic_text,
-    )
-
-
-async def persist_outline_foreshadowings(
-    db: AsyncSession,
-    book_id: uuid.UUID,
-    entries: list[dict],
-) -> int:
-    """Public compatibility wrapper for persisting foreshadowings."""
-    return await _persist_outline_foreshadowings(db, book_id, entries)

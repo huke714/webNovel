@@ -3,58 +3,57 @@
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Chapter,
   ChapterGenerateResult,
-  ConsistencyIssue,
-  ConsistencyReportOut,
+  DiagnosisIssue,
+  DiagnosisMetrics,
+  DiagnosisFixPreviewOut,
+  DiagnosisInsight,
+  DiagnosisReportOut,
   Foreshadowing,
-  PaceIssue,
-  PaceReportOut,
+  CreatorInterpretationOut,
   PeerReviewReport,
   QualityReport,
 } from "@webnovel/shared";
+import { ChapterDiagnosisPanel } from "@/components/ChapterDiagnosisPanel";
 import { PeerReviewPanel } from "@/components/PeerReviewPanel";
-import { api, streamChapterGenerate, streamChapterRegenerate } from "@/lib/api";
+import {
+  diagnosisFromChapter,
+  diagnosisResultMessage,
+} from "@/lib/diagnosis";
+import { api, patchChapter, patchChapterWithMeta, streamChapterGenerate, streamChapterRegenerate } from "@/lib/api";
 import { extractPartialChapterContent, plainTextToEditorHtml } from "@/lib/streamContent";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
-import { ChapterPriorRecap } from "@/components/ChapterPriorRecap";
+import {
+  buildPriorChapterSummary,
+  ChapterPriorRecap,
+} from "@/components/ChapterPriorRecap";
+import {
+  ChapterForeshadowPanel,
+  classifyChapterForeshadowings,
+  countChapterForeshadowTouches,
+} from "@/components/ChapterForeshadowPanel";
+import { ChapterOutlineRefPanel } from "@/components/ChapterOutlineRefPanel";
 import { ChapterExportButtons, type ExportFormat } from "@/components/ChapterExportButtons";
 import DiffMatchPatch from "diff-match-patch";
 
-const CATEGORY_LABEL: Record<string, string> = {
-  name_confusion: "姓名混乱",
-  relation_confusion: "关系混乱",
-  scene_repeat: "场景重复",
-  timeline: "时间线",
-  logic: "逻辑",
-  world: "世界观",
-  character: "人物",
-  relation: "关系",
-  name: "姓名",
-};
-
-const PACE_CATEGORY_LABEL: Record<string, string> = {
-  empty_content: "空正文",
-  missing_progress: "缺少推进",
-  missing_conflict: "缺少冲突",
-  weak_hook: "钩子偏弱",
-  low_shuangdian_density: "爽点偏低",
-  low_dialogue_ratio: "对话偏低",
-  environment_overflow: "环境描写过多",
-  inner_monologue_overflow: "心理描写过多",
-  emotional_flatline: "情绪空转",
-  forbidden_hit: "命中禁用项",
-  missing_twist: "缺少反转",
-  missing_stage_climax: "缺少高潮",
-  missing_cycle_shuangdian: "周期爽点不足",
-};
+type DiagnosisPhase =
+  | "idle"
+  | "loading_context"
+  | "running_deterministic"
+  | "running_llm"
+  | "aggregating"
+  | "completed"
+  | "failed";
 
 type ChapterClearResult = {
   chapter: Chapter;
   stats: Record<string, number>;
 };
+
+type ContextPanel = "recap" | "foreshadow" | null;
 
 type GenerateResult = Partial<ChapterGenerateResult>;
 
@@ -67,11 +66,6 @@ type Props = {
   /** 清空正文后刷新伏笔、人物状态等侧栏数据 */
   onRelatedDataChanged?: () => void;
 };
-
-function issuesFromChapter(ch: Chapter): ConsistencyIssue[] {
-  const raw = ch.generation_meta?.consistency_issues;
-  return Array.isArray(raw) ? (raw as ConsistencyIssue[]) : [];
-}
 
 export function ChapterEditor({
   chapter,
@@ -96,18 +90,33 @@ export function ChapterEditor({
   const syncAbortRef = useRef<AbortController | null>(null);
   const [quality, setQuality] = useState<QualityReport | null>(null);
   const [polishDiff, setPolishDiff] = useState<{ original: string; polished: string } | null>(null);
-  const [consistencyIssues, setConsistencyIssues] = useState<ConsistencyIssue[]>(() =>
-    issuesFromChapter(chapter)
+  const initialDiag = diagnosisFromChapter(chapter);
+  const [diagnosisIssues, setDiagnosisIssues] = useState<DiagnosisIssue[]>(initialDiag.issues);
+  const [diagnosisMetrics, setDiagnosisMetrics] = useState<DiagnosisMetrics | null>(
+    initialDiag.metrics
   );
+  const [diagnosisScore, setDiagnosisScore] = useState<number | null>(initialDiag.score);
+  const [diagnosisSummary, setDiagnosisSummary] = useState(initialDiag.summary);
+  const [diagnosisInsights, setDiagnosisInsights] = useState<DiagnosisInsight[]>(
+    initialDiag.insights
+  );
+  const [rulePackLabel, setRulePackLabel] = useState(initialDiag.rulePackLabel);
+  const [diagnosisPhase, setDiagnosisPhase] = useState<DiagnosisPhase>("idle");
+  const [fixPreview, setFixPreview] = useState<DiagnosisFixPreviewOut | null>(null);
+  const [fixPreviewIssueId, setFixPreviewIssueId] = useState<string | null>(null);
   const [polishBusyLevel, setPolishBusyLevel] = useState<string | null>(null);
-  const [consistencyAction, setConsistencyAction] = useState<"save" | "check" | "fix" | null>(null);
-  const [paceAction, setPaceAction] = useState<"check" | "fix" | null>(null);
+  const [diagnosisAction, setDiagnosisAction] = useState<"save" | "save_ref" | "run" | "fix" | null>(null);
+  const lastDiagnosedContentRef = useRef("");
   const [qualityBusy, setQualityBusy] = useState(false);
   const [outlineSyncBusy, setOutlineSyncBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState<ExportFormat | null>(null);
   const [clearBusy, setClearBusy] = useState(false);
   const [peerReview, setPeerReview] = useState<PeerReviewReport | null>(null);
   const [peerReviewBusy, setPeerReviewBusy] = useState(false);
+  const [creatorInterpretation, setCreatorInterpretation] = useState("");
+  const [creatorSynthesizeBusy, setCreatorSynthesizeBusy] = useState(false);
+  const [creatorSynthesizeMeta, setCreatorSynthesizeMeta] = useState("");
+  const [contextPanel, setContextPanel] = useState<ContextPanel>(null);
   const feedback = useActionFeedback();
   const chapterRef = useRef(chapter);
   const onUpdateRef = useRef(onUpdate);
@@ -143,154 +152,215 @@ export function ChapterEditor({
         chapter.content ? `<p>${chapter.content.replace(/\n\n/g, "</p><p>").replace(/\n/g, "<br>")}</p>` : ""
       );
     }
-    setConsistencyIssues(issuesFromChapter(chapter));
+    const d = diagnosisFromChapter(chapter);
+    setDiagnosisIssues(d.issues);
+    setDiagnosisMetrics(d.metrics);
+    setDiagnosisScore(d.score);
+    setDiagnosisSummary(d.summary);
+    setDiagnosisInsights(d.insights);
+    setRulePackLabel(d.rulePackLabel);
   }, [chapter.id, chapter.content, chapter.generation_meta, editor]);
+
+  useEffect(() => {
+    setPeerReview(null);
+    setCreatorInterpretation("");
+    setCreatorSynthesizeMeta("");
+  }, [chapter.id]);
+
+  const applyDiagnosisFromChapter = useCallback((ch: Chapter) => {
+    const d = diagnosisFromChapter(ch);
+    setDiagnosisIssues(d.issues);
+    setDiagnosisMetrics(d.metrics);
+    setDiagnosisScore(d.score);
+    setDiagnosisSummary(d.summary);
+    setDiagnosisInsights(d.insights);
+    setRulePackLabel(d.rulePackLabel);
+    setDiagnosisPhase(d.issues.length || d.summary ? "completed" : "idle");
+  }, []);
 
   const applyChapter = useCallback(
     (ch: Chapter, contentOverride?: string) => {
       const content = contentOverride ?? ch.content;
       onUpdate({ ...ch, content });
-      setConsistencyIssues(issuesFromChapter(ch));
+      applyDiagnosisFromChapter(ch);
       if (editor && content) {
         editor.commands.setContent(`<p>${content.replace(/\n\n/g, "</p><p>").replace(/\n/g, "<br>")}</p>`);
       }
     },
-    [editor, onUpdate]
+    [editor, onUpdate, applyDiagnosisFromChapter]
   );
-
-  const consistencyResultMessage = (issues: ConsistencyIssue[], autoFixed?: boolean) => {
-    if (autoFixed) {
-      return "已根据前文设定自动修订连贯性问题，请过目正文。";
-    }
-    if (issues.length === 0) return "未发现连贯性问题";
-    const blocking = issues.filter((i) => i.severity === "block").length;
-    return blocking > 0
-      ? `发现 ${issues.length} 处连贯性问题（${blocking} 处严重），可点击「一键修订」。`
-      : `发现 ${issues.length} 处连贯性建议，可点击「一键修订」或手动修改。`;
-  };
 
   const reloadChapter = async (chapterId = chapterRef.current.id) =>
     api.get<Chapter>(`/chapters/${chapterId}`);
 
-  const runConsistencyCheck = async () => {
+  const applyDiagnosisReport = (report: DiagnosisReportOut, updated: Chapter, content?: string) => {
+    if (content) {
+      applyChapter(updated, content);
+    } else {
+      applyChapter(updated);
+    }
+    setDiagnosisIssues(report.issues);
+    setDiagnosisMetrics(report.metrics);
+    setDiagnosisScore(report.score);
+    setDiagnosisSummary(report.summary);
+    setDiagnosisInsights(report.insights || []);
+    setRulePackLabel(report.rule_pack_label || "");
+    setDiagnosisPhase("completed");
+    lastDiagnosedContentRef.current = editor?.getText() || updated.content || "";
+  };
+
+  const runLocalFixPreview = async (issueId: string) => {
+    setFixPreviewIssueId(issueId);
+    await feedback.run(
+      "正在生成局部修复预览…",
+      async () => {
+        const preview = await api.post<DiagnosisFixPreviewOut>(
+          `/chapters/${chapter.id}/diagnosis/fix-preview`,
+          { issue_id: issueId }
+        );
+        setFixPreview(preview);
+        return preview.change_summary || "已生成修复预览，请确认后采纳。";
+      }
+    );
+    setFixPreviewIssueId(null);
+  };
+
+  const acceptLocalFix = async () => {
+    if (!fixPreview) return;
+    await feedback.run(
+      "正在应用局部修复…",
+      async () => {
+        const report = await api.post<DiagnosisReportOut>(
+          `/chapters/${chapter.id}/diagnosis/fix-apply`,
+          {
+            issue_id: fixPreview.issue_id,
+            chapter_after: fixPreview.chapter_after,
+          }
+        );
+        const updated = await reloadChapter();
+        applyDiagnosisReport(report, updated, report.content || fixPreview.chapter_after);
+        setFixPreview(null);
+        return "局部修复已写入正文";
+      }
+    );
+  };
+
+  const runDiagnosis = async () => {
     const text = editor?.getText() || "";
     if (!text.trim()) {
       feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
       return;
     }
-    setConsistencyAction("check");
+    setDiagnosisAction("run");
+    setDiagnosisPhase("loading_context");
     await feedback.run(
-      "正在对照前文与人物设定校验连贯性…",
+      "正在运行 AI 章节诊断…",
       async () => {
-        const report = await api.post<ConsistencyReportOut>(`/chapters/${chapter.id}/consistency-check`);
+        setDiagnosisPhase("running_deterministic");
+        await new Promise((r) => setTimeout(r, 120));
+        setDiagnosisPhase("running_llm");
+        const report = await api.post<DiagnosisReportOut>(
+          `/chapters/${chapter.id}/diagnosis/run?slow_brake=${slowBrake}`
+        );
+        setDiagnosisPhase("aggregating");
         const updated = await reloadChapter();
-        applyChapter(updated);
-        setConsistencyIssues(report.issues);
-        return consistencyResultMessage(report.issues);
+        applyDiagnosisReport(report, updated);
+        return diagnosisResultMessage(report.issues);
       }
     );
-    setConsistencyAction(null);
+    setDiagnosisAction(null);
   };
 
-  const runConsistencyFix = async () => {
+  const runDiagnosisFix = async () => {
     const text = editor?.getText() || "";
     if (!text.trim()) return;
-    setConsistencyAction("fix");
+    setDiagnosisAction("fix");
     await feedback.run(
-      "正在根据问题说明自动修订正文…",
+      "正在修复严重诊断项…",
       async () => {
-        const report = await api.post<ConsistencyReportOut>(`/chapters/${chapter.id}/consistency-fix`);
+        const report = await api.post<DiagnosisReportOut>(
+          `/chapters/${chapter.id}/diagnosis/fix`,
+          { severity_filter: "error", auto_apply: true, issue_ids: [] }
+        );
         const updated = await reloadChapter();
-        if (report.content) {
-          applyChapter(updated, report.content);
-        } else {
-          applyChapter(updated);
+        applyDiagnosisReport(report, updated, report.content || undefined);
+        if (!report.auto_fixed && report.has_blocking) {
+          throw new Error("未能自动修复，请根据诊断列表手动修改。");
         }
-        setConsistencyIssues(report.issues);
-        if (report.auto_fixed) {
-          return report.issues.length
-            ? "已修订并再次校验，仍有问题请手动调整。"
-            : "修订完成，连贯性已通过。";
-        }
-        throw new Error("未能自动修订，请根据右侧问题说明手动修改。");
+        return diagnosisResultMessage(report.issues, report.auto_fixed);
       }
     );
-    setConsistencyAction(null);
+    setDiagnosisAction(null);
   };
 
-  const runPaceCheck = async () => {
-    const text = editor?.getText() || chapter.content || "";
-    if (!text.trim()) {
-      feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
-      return;
-    }
-    setPaceAction("check");
-    await feedback.run(
-      "正在按规则引擎校验节奏…",
-      async () => {
-        const report = await api.post<PaceReportOut>(`/chapters/${chapter.id}/pace-check`);
-        const updated = await reloadChapter(chapter.id);
-        applyChapter(updated);
-        return report.passed
-          ? `节奏检查通过，规则分 ${report.metrics.rule_score.toFixed(1)}`
-          : `发现 ${report.issues.length} 个节奏问题，可一键修节奏`;
-      }
-    );
-    setPaceAction(null);
-  };
-
-  const runPaceFix = async () => {
-    const text = editor?.getText() || chapter.content || "";
-    if (!text.trim()) {
-      feedback.setStatus({ phase: "error", message: "请先撰写或生成章节正文" });
-      return;
-    }
-    setPaceAction("fix");
-    await feedback.run(
-      "正在根据规则引擎自动修订节奏…",
-      async () => {
-        const report = await api.post<PaceReportOut>(`/chapters/${chapter.id}/pace-fix`);
-        const updated = await reloadChapter(chapter.id);
-        applyChapter(updated, report.content || updated.content);
-        return report.passed
-          ? "节奏修订完成，检查已通过"
-          : `已修订，但仍有 ${report.issues.length} 个节奏问题需要手动处理`;
-      }
-    );
-    setPaceAction(null);
-  };
-
-  const fillPaceRegenerateFeedback = () => {
-    const suggestions = paceIssues
+  const fillDiagnosisRegenerateFeedback = () => {
+    const suggestions = diagnosisIssues
+      .filter((i) => i.severity !== "info")
       .map((issue) => issue.suggestion || issue.message)
       .filter(Boolean)
       .join("；");
     if (!suggestions) return;
-    setRegenerateFeedback(`按规则引擎修正本章节奏：${suggestions}`);
-    feedback.setStatus({ phase: "success", message: "已把节奏建议填入重生成意见" });
+    setRegenerateFeedback(`按章节诊断修正：${suggestions}`);
+    feedback.setStatus({ phase: "success", message: "已把诊断建议填入重生成意见" });
   };
 
-  const save = useCallback(async () => {
+  const saveOnly = useCallback(async () => {
     const content = editor?.getText() || "";
-    setConsistencyAction("save");
+    if (!content.trim()) {
+      feedback.setStatus({ phase: "error", message: "请先撰写章节正文" });
+      return;
+    }
+    setDiagnosisAction("save_ref");
     await feedback.run(
-      "正在保存并校验连贯性…",
+      "正在保存并生成本章摘要与大纲（供后续章节参考）…",
       async () => {
         const ch = chapterRef.current;
-        const updated = await api.patch<Chapter>(
-          `/chapters/${ch.id}`,
+        const res = await patchChapterWithMeta(
+          ch.id,
+          { title: ch.title, content },
+          { sync_reference: true }
+        );
+        applyChapter(res.chapter);
+        return res.reference_sync?.message || "已保存";
+      }
+    );
+    setDiagnosisAction(null);
+  }, [editor, applyChapter, feedback]);
+
+  const saveWithDiagnosis = useCallback(async () => {
+    const content = editor?.getText() || "";
+    if (!content.trim()) {
+      feedback.setStatus({ phase: "error", message: "请先撰写章节正文" });
+      return;
+    }
+    setDiagnosisAction("save");
+    setDiagnosisPhase("loading_context");
+    await feedback.run(
+      "正在保存并运行章节诊断…",
+      async () => {
+        const ch = chapterRef.current;
+        const updated = await patchChapter(
+          ch.id,
           { title: ch.title, content },
           { check_consistency: true }
         );
         applyChapter(updated);
-        const issues = issuesFromChapter(updated);
-        return issues.length === 0
-          ? "已保存，连贯性校验通过。"
-          : consistencyResultMessage(issues);
+        lastDiagnosedContentRef.current = content;
+        const d = diagnosisFromChapter(updated);
+        setDiagnosisIssues(d.issues);
+        setDiagnosisMetrics(d.metrics);
+        setDiagnosisScore(d.score);
+        setDiagnosisSummary(d.summary);
+        setDiagnosisInsights(d.insights);
+        setRulePackLabel(d.rulePackLabel);
+        setDiagnosisPhase("completed");
+        return d.issues.length === 0
+          ? "已保存，章节诊断通过。"
+          : diagnosisResultMessage(d.issues);
       }
     );
-    setConsistencyAction(null);
-  }, [chapter, editor, applyChapter, feedback]);
+    setDiagnosisAction(null);
+  }, [editor, applyChapter, feedback]);
 
   const flushStreamToEditor = useCallback(() => {
     flushScheduledRef.current = false;
@@ -358,13 +428,28 @@ export function ChapterEditor({
       },
       content
     );
-    const issues = result.consistency_issues?.length
-      ? result.consistency_issues
-      : issuesFromChapter(updated);
-    setConsistencyIssues(issues);
+    const d = diagnosisFromChapter(updated);
+    if (result.diagnosis_issues?.length) {
+      setDiagnosisIssues(result.diagnosis_issues);
+      setDiagnosisMetrics(result.diagnosis_metrics ?? d.metrics);
+      setDiagnosisScore(result.diagnosis_score ?? d.score);
+    } else {
+      setDiagnosisIssues(d.issues);
+      setDiagnosisMetrics(d.metrics);
+      setDiagnosisScore(d.score);
+    }
+    setDiagnosisSummary(d.summary);
+    setDiagnosisPhase("completed");
+    lastDiagnosedContentRef.current = content;
+    const issues = result.diagnosis_issues?.length
+      ? result.diagnosis_issues
+      : d.issues;
     feedback.setStatus({
       phase: "success",
-      message: consistencyResultMessage(issues, result.consistency_auto_fixed),
+      message: diagnosisResultMessage(
+        issues,
+        result.diagnosis_auto_fixed ?? result.consistency_auto_fixed
+      ),
     });
   };
 
@@ -644,7 +729,7 @@ export function ChapterEditor({
       `正在导出本章 ${format.toUpperCase()}…`,
       async () => {
         if (text !== ch.content) {
-          const updated = await api.patch<Chapter>(`/chapters/${ch.id}`, { content: text });
+          const updated = await patchChapter(ch.id, { content: text });
           onUpdateRef.current(updated);
         }
         await api.download(
@@ -664,7 +749,7 @@ export function ChapterEditor({
       return;
     }
     const ok = window.confirm(
-      "确定清空本章正文？\n\n将同时清理：章节摘要、向量记忆、生成记录、连贯性记录、本章人物状态，并解除/回退在本章埋设或回收的伏笔关联。\n\n章节标题与本章大纲将保留，便于重新写作。"
+      "确定清空本章正文？\n\n将同时清理：章节摘要、向量记忆、生成记录、章节诊断记录、本章人物状态，并解除/回退在本章埋设或回收的伏笔关联。\n\n章节标题与本章大纲将保留，便于重新写作。"
     );
     if (!ok) return;
 
@@ -675,7 +760,15 @@ export function ChapterEditor({
         const result = await api.post<ChapterClearResult>(`/chapters/${chapter.id}/clear-content`);
         editor?.commands.setContent("");
         onUpdateRef.current(result.chapter);
-        setConsistencyIssues([]);
+        setDiagnosisIssues([]);
+        setDiagnosisMetrics(null);
+        setDiagnosisScore(null);
+        setDiagnosisSummary("");
+        setDiagnosisInsights([]);
+        setRulePackLabel("");
+        setFixPreview(null);
+        setDiagnosisPhase("idle");
+        lastDiagnosedContentRef.current = "";
         setQuality(null);
         setPolishDiff(null);
         onRelatedDataChanged?.();
@@ -720,10 +813,54 @@ export function ChapterEditor({
         const body = text !== chapter.content ? { content: text } : {};
         const report = await api.post<PeerReviewReport>(`/chapters/${chapter.id}/peer-review`, body);
         setPeerReview(report);
+        setCreatorInterpretation("");
+        setCreatorSynthesizeMeta("");
         return `评审完成，综合 ${report.consensus_score.toFixed(1)}（${report.reviews.filter((r) => r.ok).length}/${report.reviews.length} 家成功）`;
       }
     );
     setPeerReviewBusy(false);
+  };
+
+  const runCreatorSynthesis = async () => {
+    if (!peerReview) {
+      feedback.setStatus({ phase: "error", message: "请先完成连续性联合评审" });
+      return;
+    }
+    if (!peerReview.reviews.some((r) => r.ok)) {
+      feedback.setStatus({ phase: "error", message: "评审均未成功，无法生成主创理解" });
+      return;
+    }
+    const text = editor?.getText() || chapter.content || "";
+    setCreatorSynthesizeBusy(true);
+    await feedback.run(
+      "主创作模型正在理解各评审意见…",
+      async () => {
+        const body: { report: PeerReviewReport; content?: string } = { report: peerReview };
+        if (text.trim() && text !== chapter.content) {
+          body.content = text;
+        }
+        const out = await api.post<CreatorInterpretationOut>(
+          `/chapters/${chapter.id}/peer-review/synthesize`,
+          body
+        );
+        setCreatorInterpretation(out.interpretation);
+        setCreatorSynthesizeMeta(
+          out.provider ? `由 ${out.provider}${out.model ? ` / ${out.model}` : ""} 生成` : ""
+        );
+        return "主创理解已生成，可手动修改后填入重生成意见";
+      }
+    );
+    setCreatorSynthesizeBusy(false);
+  };
+
+  const fillPeerReviewRegenerateFeedback = () => {
+    const text = creatorInterpretation.trim();
+    if (!text) {
+      feedback.setStatus({ phase: "error", message: "请先生成或填写主创理解" });
+      return;
+    }
+    setRegenerateFeedback(`按连续性联合评审（主创理解）改稿：\n${text}`);
+    feedback.setStatus({ phase: "success", message: "已把主创理解填入重生成意见，可在「修订本章」中修正或重写" });
   };
 
   const loadQuality = async () => {
@@ -747,28 +884,52 @@ export function ChapterEditor({
     gain?: string;
     hook?: string;
   };
-  const paceIssues = Array.isArray(chapter.generation_meta?.pace_issues)
-    ? (chapter.generation_meta.pace_issues as PaceIssue[])
-    : [];
+  const editorText = editor?.getText() || chapter.content || "";
+  const contentStale =
+    Boolean(lastDiagnosedContentRef.current) &&
+    lastDiagnosedContentRef.current !== editorText.trim();
 
   const streamActive = generating;
   const polishBusy = polishBusyLevel !== null;
-  const consistencyBusy = consistencyAction !== null;
+  const diagnosisBusy = diagnosisAction !== null;
   const busy =
     streamActive ||
-    consistencyBusy ||
-    paceAction !== null ||
+    diagnosisBusy ||
+    diagnosisAction === "save_ref" ||
     polishBusy ||
     qualityBusy ||
     outlineSyncBusy ||
     titleGenBusy ||
     exportBusy !== null ||
     clearBusy ||
-    peerReviewBusy;
-  const hasChapterContent = Boolean((editor?.getText() || chapter.content || "").trim());
+    peerReviewBusy ||
+    creatorSynthesizeBusy;
+  const hasChapterContent = Boolean(editorText.trim());
   /** 生成中仍可使用、且不会触发中止的控件（如侧栏大纲同步） */
-  const sideBusy = consistencyBusy || paceAction !== null || polishBusy || qualityBusy;
-  const paceMetrics = chapter.generation_meta?.pace_metrics;
+  const sideBusy = diagnosisBusy || polishBusy || qualityBusy;
+
+  const priorChapterSummary = useMemo(
+    () => buildPriorChapterSummary(chapters, chapter, true),
+    [chapters, chapter]
+  );
+  const foreshadowBuckets = useMemo(
+    () => classifyChapterForeshadowings(foreshadowings, chapter, chapters),
+    [foreshadowings, chapter, chapters]
+  );
+  const chapterForeshadowCount = countChapterForeshadowTouches(foreshadowBuckets);
+
+  const toggleContext = (panel: NonNullable<ContextPanel>) => {
+    setContextPanel((prev) => (prev === panel ? null : panel));
+  };
+  const closeContext = () => setContextPanel(null);
+
+  const progressHint = useMemo(() => {
+    const parts = [outline.conflict, outline.hook, outline.shuangdian_type].filter(Boolean);
+    return parts.length ? parts.join(" · ") : "展开查看爽点、冲突与情节点";
+  }, [outline.conflict, outline.hook, outline.shuangdian_type]);
+
+  const contextPanelTitle =
+    contextPanel === "recap" ? "前章摘要" : contextPanel === "foreshadow" ? "本章伏笔" : "";
 
   useEffect(() => {
     onGeneratingChange?.(generating);
@@ -778,179 +939,293 @@ export function ChapterEditor({
     <div>
       <ActionStatusBar status={feedback.status} onDismiss={feedback.clear} />
       <div className="chapter-workspace">
-      <aside className="card chapter-sidebar" style={{ fontSize: "0.85rem" }}>
-        <ChapterPriorRecap chapters={chapters} current={chapter} />
-        <h3 className="chapter-outline-heading">本章参考（可选）</h3>
-        <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginBottom: "0.35rem" }}>
-          正文会优先参考本章推进卡；定稿后可「根据正文同步大纲」刷新卡片。
-        </p>
-        <p><strong>爽点</strong> {outline.shuangdian_type || "—"}</p>
-        <p style={{ marginTop: "0.5rem" }}><strong>冲突</strong> {outline.conflict || "—"}</p>
-        <p style={{ marginTop: "0.5rem" }}><strong>收益</strong> {outline.gain || "—"}</p>
-        <p style={{ marginTop: "0.5rem" }}><strong>钩子</strong> {outline.hook || "—"}</p>
-        <p style={{ marginTop: "0.5rem" }}><strong>情绪</strong> {(outline.emotion_curve || []).join(" → ")}</p>
-        <ul style={{ marginTop: "0.5rem", paddingLeft: "1rem" }}>
-          {(outline.core_events || []).map((e, i) => (
-            <li key={i}>{e}</li>
-          ))}
-        </ul>
-        <BusyButton
-          type="button"
-          className="btn btn-ghost"
-          style={{ marginTop: "0.75rem", fontSize: "0.75rem", width: "100%" }}
-          disabled={sideBusy || outlineSyncBusy}
-          busy={outlineSyncBusy}
-          busyLabel="同步中…"
-          onClick={syncOutlineFromContent}
-        >
-          根据正文同步大纲
-        </BusyButton>
-        <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.35rem" }}>
-          以人物表姓名为准，避免大纲人名错乱
-        </p>
-        <h3 style={{ marginTop: "1rem", marginBottom: "0.5rem" }}>活跃伏笔</h3>
-        <ul style={{ listStyle: "none" }}>
-          {foreshadowings.filter((f) => f.status === "open").map((f) => (
-            <li key={f.id} style={{ marginBottom: "0.35rem", color: "var(--muted)" }}>{f.description}</li>
-          ))}
-        </ul>
-      </aside>
+        <section className="chapter-main">
+          <nav className="chapter-context-bar" aria-label="查阅">
+            <button
+              type="button"
+              className={`chapter-context-chip${contextPanel === "recap" ? " is-active" : ""}`}
+              onClick={() => toggleContext("recap")}
+            >
+              前章摘要
+              {priorChapterSummary ? (
+                <span className="chapter-context-chip-count">1</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              className={`chapter-context-chip${contextPanel === "foreshadow" ? " is-active" : ""}`}
+              onClick={() => toggleContext("foreshadow")}
+            >
+              本章伏笔
+              {chapterForeshadowCount > 0 ? (
+                <span className="chapter-context-chip-count">{chapterForeshadowCount}</span>
+              ) : null}
+            </button>
+          </nav>
 
-      <section>
-        <div className="card chapter-toolbar-card">
-          <div className="chapter-toolbar-title">
-            逐章写作（规则引擎 V2 · 先正文后标题）
-          </div>
-          <p className="chapter-toolbar-desc">
-            按书籍规则配置与章节推进卡生成正文；系统会结合上一章、阶段目标、人物状态和伏笔，完成后自动拟定章标题。
-          </p>
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.35rem",
-              fontSize: "0.78rem",
-              marginBottom: "0.5rem",
-              cursor: "pointer",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={slowBrake}
-              onChange={(e) => setSlowBrake(e.target.checked)}
-              disabled={streamActive}
-            />
-            减速模式（临时放宽推进要求，用于氛围或角色陪伴章节）
-          </label>
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <input
-              style={{ flex: 1, minWidth: 200 }}
-              placeholder="本章临时指引（如：强化对峙、补足收益、结尾留身份反转钩子）"
-              value={guidance}
-              onChange={(e) => setGuidance(e.target.value)}
-            />
-            <BusyButton type="button" className="btn btn-primary" onClick={generate} disabled={streamActive || sideBusy} busy={generating && generatingAction === "create"} busyLabel="写作中…">
-              ✦ AI 写本章正文
-            </BusyButton>
-            <BusyButton
-              type="button"
-              className="btn btn-ghost"
-              disabled={streamActive || sideBusy || !hasChapterContent}
-              busy={titleGenBusy}
-              busyLabel="生成中…"
-              onClick={() => void generateTitleFromContent()}
-            >
-              根据正文定标题
-            </BusyButton>
-            {generating && (
-              <button type="button" className="btn btn-ghost" style={{ color: "var(--danger)" }} onClick={abortGenerate}>
-                中止生成
+          {contextPanel ? (
+            <section className="chapter-context-inline" aria-label={contextPanelTitle}>
+              <header className="chapter-context-inline-head">
+                <h3 className="chapter-context-inline-title">{contextPanelTitle}</h3>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={closeContext}
+                >
+                  收起
+                </button>
+              </header>
+              <div className="chapter-context-inline-body ui-scroll">
+                {contextPanel === "recap" ? (
+                  <ChapterPriorRecap chapters={chapters} current={chapter} expanded />
+                ) : null}
+                {contextPanel === "foreshadow" ? (
+                  <ChapterForeshadowPanel
+                    chapter={chapter}
+                    chapters={chapters}
+                    foreshadowings={foreshadowings}
+                  />
+                ) : null}
+              </div>
+            </section>
+          ) : null}
+
+          <div className="chapter-main-body">
+            <details className="chapter-progress-fold">
+              <summary className="chapter-progress-fold-summary">
+                <span className="chapter-progress-fold-label">本章推进卡</span>
+                <span className="chapter-progress-fold-hint">{progressHint}</span>
+              </summary>
+              <div className="chapter-progress-fold-body">
+                <ChapterOutlineRefPanel
+                  chapter={chapter}
+                  outline={outline}
+                  variant="inline"
+                  onSyncOutline={syncOutlineFromContent}
+                  syncBusy={outlineSyncBusy}
+                  syncDisabled={sideBusy || outlineSyncBusy}
+                />
+              </div>
+            </details>
+
+            <div className="chapter-write-stack">
+        <div className="card chapter-write-panel">
+          <header className="chapter-write-header">
+            <div className="chapter-write-heading">
+              <h2 className="chapter-write-title">逐章写作</h2>
+              <span className="chapter-write-badge">先正文 · 后标题</span>
+            </div>
+            <details className="chapter-write-help">
+              <summary>生成说明</summary>
+              <p>
+                按书籍规则与章节推进卡生成正文，结合上一章、阶段目标、人物状态与伏笔；完成后可自动拟定标题。
+                保存时会写入摘要并同步大纲记忆；「保存并诊断」额外运行 AI 章节检查。
+              </p>
+            </details>
+          </header>
+
+          {generating ? (
+            <div className="chapter-stream-banner" role="status">
+              <span className="chapter-stream-pulse" aria-hidden />
+              <span>
+                {generatingAction === "regenerate" ? "正在根据意见输出" : "正在输出正文"}
+                <strong> · 已显示约 {streamCharCount} 字</strong>
+              </span>
+              <button type="button" className="btn btn-ghost btn-sm chapter-stream-abort" onClick={abortGenerate}>
+                中止
               </button>
-            )}
+            </div>
+          ) : null}
+
+          <div className="chapter-write-primary">
+            <div className="chapter-write-cta">
+              <BusyButton
+                type="button"
+                className="btn btn-primary btn-lg chapter-write-generate"
+                onClick={generate}
+                disabled={streamActive || sideBusy}
+                busy={generating && generatingAction === "create"}
+                busyLabel="写作中…"
+              >
+                AI 写本章正文
+              </BusyButton>
+              <BusyButton
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={streamActive || sideBusy || !hasChapterContent}
+                busy={titleGenBusy}
+                busyLabel="生成中…"
+                onClick={() => void generateTitleFromContent()}
+              >
+                根据正文定标题
+              </BusyButton>
+            </div>
+            <div className="chapter-write-options">
+              <label className="chapter-toggle-pill" title="临时放宽推进节奏，适合氛围章或角色陪伴章">
+                <input
+                  type="checkbox"
+                  checked={slowBrake}
+                  onChange={(e) => setSlowBrake(e.target.checked)}
+                  disabled={streamActive}
+                />
+                <span>减速模式</span>
+              </label>
+              <label className="chapter-guidance-field">
+                <span className="chapter-guidance-label">本章临时指引</span>
+                <input
+                  type="text"
+                  placeholder="例：强化对峙、补足收益、结尾留身份反转"
+                  value={guidance}
+                  onChange={(e) => setGuidance(e.target.value)}
+                  disabled={streamActive}
+                />
+              </label>
+            </div>
           </div>
-          {generating && (
-            <p style={{ fontSize: "0.75rem", color: "var(--accent)", marginTop: "0.5rem" }}>
-              {generatingAction === "regenerate" ? "正在根据意见输出…" : "正在输出正文…"} 已显示约{" "}
-              {streamCharCount} 字
-            </p>
-          )}
-        </div>
-        <div className="card chapter-toolbar-card">
-          <div className="chapter-toolbar-title">
-            重新生成 / 修正
-          </div>
-          <textarea
-            rows={3}
-            style={{ width: "100%", marginBottom: "0.5rem", resize: "vertical", minHeight: 72 }}
-            placeholder="填写指导意见或疑问，例如：对话太生硬；加强打脸节奏；删除与上一章重复的开场…"
-            value={regenerateFeedback}
-            onChange={(e) => setRegenerateFeedback(e.target.value)}
-            disabled={streamActive}
-          />
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-            <BusyButton
-              type="button"
-              className="btn btn-primary"
-              disabled={streamActive || sideBusy || !hasChapterContent}
-              busy={generating && generatingAction === "regenerate"}
-              busyLabel="处理中…"
-              onClick={() => regenerate("revise")}
-            >
-              根据意见修正
-            </BusyButton>
-            <BusyButton
-              type="button"
-              className="btn btn-ghost"
-              disabled={streamActive || sideBusy || !hasChapterContent}
-              busy={generating && generatingAction === "regenerate"}
-              busyLabel="重写中…"
-              onClick={() => regenerate("regenerate")}
-            >
-              全文重写
-            </BusyButton>
-          </div>
-          <p style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.4rem" }}>
-            「修正」在现有正文上按意见改；「全文重写」按章节卡另写一版。完成后会自动执行连贯性与节奏规则检查。
-          </p>
-        </div>
-        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap" }}>
-          <BusyButton type="button" className="btn btn-ghost" onClick={save} disabled={busy} busy={consistencyAction === "save"} busyLabel="校验中…">
-            保存并校验
-          </BusyButton>
-          <BusyButton
-            type="button"
-            className="btn btn-ghost"
-            style={{ color: "var(--danger)" }}
-            onClick={clearChapterContent}
-            disabled={busy || (!hasChapterContent && !(chapter.summary || "").trim())}
-            busy={clearBusy}
-            busyLabel="清空中…"
+
+          <details
+            className={`chapter-write-revise-block${!hasChapterContent ? " is-disabled" : ""}`}
           >
-            清空本章正文
-          </BusyButton>
-          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l1")} disabled={busy} busy={polishBusyLevel === "l1"} busyLabel="润色中…">
-            L1润色
-          </BusyButton>
-          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l2")} disabled={busy} busy={polishBusyLevel === "l2"} busyLabel="增强中…">
-            L2增强
-          </BusyButton>
-          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l3")} disabled={busy} busy={polishBusyLevel === "l3"} busyLabel="优化中…">
-            L3爽点
-          </BusyButton>
-          <BusyButton type="button" className="btn btn-ghost" onClick={() => polish("l4")} disabled={busy} busy={polishBusyLevel === "l4"} busyLabel="润色中…">
-            L4文风
-          </BusyButton>
-          <ChapterExportButtons
-            compact
-            hasContent={hasChapterContent}
-            disabled={streamActive}
-            exportBusy={exportBusy}
-            onExport={exportChapter}
-          />
+            <summary className="chapter-write-revise-summary">
+              <span className="chapter-write-section-title">修订本章</span>
+              <span className="chapter-write-section-hint">按意见修正或全文重写</span>
+            </summary>
+            <div className="chapter-write-revise-body">
+              <textarea
+                className="chapter-revise-input"
+                rows={3}
+                placeholder="填写修改意见，如：对话太生硬；加强打脸节奏；删去与上章重复的开场…"
+                value={regenerateFeedback}
+                onChange={(e) => setRegenerateFeedback(e.target.value)}
+                disabled={streamActive || !hasChapterContent}
+              />
+              <div className="chapter-revise-actions">
+                <BusyButton
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={streamActive || sideBusy || !hasChapterContent}
+                  busy={generating && generatingAction === "regenerate"}
+                  busyLabel="处理中…"
+                  onClick={() => regenerate("revise")}
+                >
+                  根据意见修正
+                </BusyButton>
+                <BusyButton
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={streamActive || sideBusy || !hasChapterContent}
+                  busy={generating && generatingAction === "regenerate"}
+                  busyLabel="重写中…"
+                  onClick={() => regenerate("regenerate")}
+                >
+                  全文重写
+                </BusyButton>
+              </div>
+            </div>
+          </details>
         </div>
-        <div className={`card prose-editor${generating ? " prose-editor--streaming" : ""}`}>
-          <EditorContent editor={editor} />
-        </div>
+
+        <footer className="card chapter-write-footer">
+          <div className="chapter-write-footer-group">
+            <span className="chapter-footer-label">保存</span>
+            <div className="chapter-footer-actions">
+              <BusyButton
+                type="button"
+                className="btn btn-primary"
+                onClick={saveOnly}
+                disabled={busy || !hasChapterContent}
+                busy={diagnosisAction === "save_ref"}
+                busyLabel="同步中…"
+              >
+                仅保存
+              </BusyButton>
+              <BusyButton
+                type="button"
+                className="btn btn-ghost"
+                onClick={saveWithDiagnosis}
+                disabled={busy || !hasChapterContent}
+                busy={diagnosisAction === "save"}
+                busyLabel="诊断中…"
+              >
+                保存并诊断
+              </BusyButton>
+            </div>
+          </div>
+          <div className="chapter-write-footer-group chapter-write-footer-polish">
+            <span className="chapter-footer-label">润色</span>
+            <div className="chapter-polish-chips">
+              <BusyButton
+                type="button"
+                className="btn btn-ghost btn-chip"
+                title="L1 语句润色"
+                onClick={() => polish("l1")}
+                disabled={busy}
+                busy={polishBusyLevel === "l1"}
+                busyLabel="…"
+              >
+                L1
+              </BusyButton>
+              <BusyButton
+                type="button"
+                className="btn btn-ghost btn-chip"
+                title="L2 情节增强"
+                onClick={() => polish("l2")}
+                disabled={busy}
+                busy={polishBusyLevel === "l2"}
+                busyLabel="…"
+              >
+                L2
+              </BusyButton>
+              <BusyButton
+                type="button"
+                className="btn btn-ghost btn-chip"
+                title="L3 爽点优化"
+                onClick={() => polish("l3")}
+                disabled={busy}
+                busy={polishBusyLevel === "l3"}
+                busyLabel="…"
+              >
+                L3
+              </BusyButton>
+              <BusyButton
+                type="button"
+                className="btn btn-ghost btn-chip"
+                title="L4 文风统一"
+                onClick={() => polish("l4")}
+                disabled={busy}
+                busy={polishBusyLevel === "l4"}
+                busyLabel="…"
+              >
+                L4
+              </BusyButton>
+            </div>
+          </div>
+          <div className="chapter-write-footer-group chapter-write-footer-end">
+            <BusyButton
+              type="button"
+              className="btn btn-ghost btn-danger-ghost"
+              onClick={clearChapterContent}
+              disabled={busy || (!hasChapterContent && !(chapter.summary || "").trim())}
+              busy={clearBusy}
+              busyLabel="清空中…"
+            >
+              清空正文
+            </BusyButton>
+            <ChapterExportButtons
+              compact
+              hasContent={hasChapterContent}
+              disabled={streamActive}
+              exportBusy={exportBusy}
+              onExport={exportChapter}
+            />
+          </div>
+        </footer>
+
+            <div
+              className={`card prose-editor chapter-editor-surface${generating ? " prose-editor--streaming" : ""}`}
+            >
+              <EditorContent editor={editor} />
+            </div>
         {polishDiff && (
           <div className="card" style={{ marginTop: "1rem" }}>
             <h4>润色对比</h4>
@@ -965,194 +1240,178 @@ export function ChapterEditor({
             </div>
           </div>
         )}
-      </section>
-
-      <aside className="card">
-        <h3 className="panel-title">连贯性</h3>
-        <p className="panel-subtitle">
-          每章保存或 AI 生成后，对照世界观与前文摘要校验；严重问题将尝试自动修订。
-        </p>
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "1rem" }}>
-          <BusyButton
-            type="button"
-            className="btn btn-primary"
-            style={{ width: "100%" }}
-            onClick={runConsistencyCheck}
-            disabled={busy}
-            busy={consistencyAction === "check"}
-            busyLabel="校验中…"
-          >
-            校验连贯性
-          </BusyButton>
-          <BusyButton
-            type="button"
-            className="btn btn-ghost"
-            style={{ width: "100%" }}
-            onClick={runConsistencyFix}
-            disabled={busy || consistencyIssues.length === 0}
-            busy={consistencyAction === "fix"}
-            busyLabel="修订中…"
-          >
-            一键修订
-          </BusyButton>
-        </div>
-        {chapter.generation_meta?.consistency_auto_fixed && (
-          <p style={{ fontSize: "0.75rem", color: "var(--success)", marginBottom: "0.5rem" }}>
-            本章已执行过自动连贯性修订
-          </p>
-        )}
-        {consistencyIssues.length === 0 ? (
-          <p style={{ fontSize: "0.8rem", color: "var(--muted)" }}>暂无问题记录</p>
-        ) : (
-          <ul style={{ fontSize: "0.8rem", listStyle: "none" }}>
-            {consistencyIssues.map((i, idx) => (
-              <li
-                key={idx}
-                style={{
-                  marginBottom: "0.5rem",
-                  padding: "0.35rem 0",
-                  borderBottom: "1px solid var(--border)",
-                }}
-              >
-                <span
-                  style={{
-                    color: i.severity === "block" ? "var(--danger)" : "var(--warn)",
-                    fontWeight: 600,
-                  }}
-                >
-                  [{i.severity === "block" ? "严重" : "建议"}]
-                </span>{" "}
-                <span style={{ color: "var(--muted)" }}>
-                  {CATEGORY_LABEL[i.category] || i.category}
-                </span>
-                <div style={{ marginTop: "0.2rem" }}>{i.message}</div>
-                {i.span_hint ? (
-                  <div style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.15rem" }}>
-                    {i.span_hint}
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <div className="chapter-side-section">
-        <h3 className="panel-title">规则引擎 V2</h3>
-        <p className="panel-subtitle">
-          检查正文是否兑现章节卡，包括推进、冲突、爽点、钩子、对话比例和禁用项。
-        </p>
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "0.75rem" }}>
-          <BusyButton
-            type="button"
-            className="btn btn-primary"
-            style={{ width: "100%" }}
-            onClick={runPaceCheck}
-            disabled={busy || !hasChapterContent}
-            busy={paceAction === "check"}
-            busyLabel="校验中…"
-          >
-            校验规则
-          </BusyButton>
-          <BusyButton
-            type="button"
-            className="btn btn-ghost"
-            style={{ width: "100%" }}
-            onClick={runPaceFix}
-            disabled={busy || !hasChapterContent || paceIssues.length === 0}
-            busy={paceAction === "fix"}
-            busyLabel="修订中…"
-          >
-            一键修规则问题
-          </BusyButton>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            style={{ width: "100%", fontSize: "0.75rem" }}
-            disabled={busy || paceIssues.length === 0}
-            onClick={fillPaceRegenerateFeedback}
-          >
-            将规则建议填入重生成意见
-          </button>
-        </div>
-        {chapter.generation_meta?.rule_engine_version ? (
-          <p
-            style={{
-              fontSize: "0.75rem",
-              color: chapter.generation_meta.pace_passed ? "var(--success)" : "var(--warn)",
-              marginBottom: "0.5rem",
-            }}
-          >
-            {chapter.generation_meta.pace_passed ? "规则检查通过" : "规则检查有待修正"}
-            {typeof chapter.generation_meta.pace_repair_attempts === "number" &&
-            chapter.generation_meta.pace_repair_attempts > 0
-              ? `，已修 ${chapter.generation_meta.pace_repair_attempts} 次`
-              : ""}
-            {chapter.generation_meta.rule_engine_version
-              ? ` · ${chapter.generation_meta.rule_engine_version}`
-              : ""}
-          </p>
-        ) : (
-          <p style={{ fontSize: "0.8rem", color: "var(--muted)" }}>暂无节奏检查记录</p>
-        )}
-        {chapter.generation_meta?.pace_auto_fixed && (
-          <p style={{ fontSize: "0.75rem", color: "var(--success)", marginBottom: "0.5rem" }}>
-            本章已执行过自动规则修订
-          </p>
-        )}
-        {paceMetrics && (
-          <div style={{ fontSize: "0.72rem", color: "var(--muted)", marginBottom: "0.75rem", lineHeight: 1.6 }}>
-            <div>规则分：{paceMetrics.rule_score?.toFixed?.(1) ?? paceMetrics.rule_score}</div>
-            <div>对话：{Math.round((paceMetrics.dialogue_ratio || 0) * 100)}% · 冲突：{paceMetrics.conflict_hits || 0} · 爽点：{paceMetrics.shuangdian_hits || 0}</div>
-            <div>钩子：{paceMetrics.hook_hits || 0} · 弱推进最长：{paceMetrics.longest_flat_segment || 0} 字</div>
+        {fixPreview && (
+          <div className="card" style={{ marginTop: "1rem" }}>
+            <h4>局部修复预览</h4>
+            {fixPreview.change_summary ? (
+              <p style={{ fontSize: "0.8rem", color: "var(--muted)", marginBottom: "0.5rem" }}>
+                {fixPreview.change_summary}
+              </p>
+            ) : null}
+            <DiffView original={fixPreview.original_span} polished={fixPreview.proposed_span} />
+            <div style={{ marginTop: "0.75rem", display: "flex", gap: "0.5rem" }}>
+              <button type="button" className="btn btn-primary" onClick={acceptLocalFix}>
+                采纳修复
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => setFixPreview(null)}>
+                取消
+              </button>
+            </div>
           </div>
         )}
-        {paceIssues.length > 0 && (
-          <ul style={{ fontSize: "0.8rem", listStyle: "none", marginBottom: "1rem" }}>
-            {paceIssues.map((issue, idx) => (
-              <li
-                key={idx}
-                style={{
-                  marginBottom: "0.5rem",
-                  padding: "0.35rem 0",
-                  borderBottom: "1px solid var(--border)",
-                }}
-              >
-                <span
-                  style={{
-                    color: issue.severity === "block" ? "var(--danger)" : "var(--warn)",
-                    fontWeight: 600,
-                  }}
-                >
-                  [{issue.severity === "block" ? "严重" : "建议"}]
-                </span>{" "}
-                <span style={{ color: "var(--muted)" }}>
-                  {PACE_CATEGORY_LABEL[issue.category] || issue.category}
-                </span>
-                <div style={{ marginTop: "0.2rem" }}>{issue.message}</div>
-                {issue.suggestion ? (
-                  <div style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.15rem" }}>
-                    建议：{issue.suggestion}
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
+            </div>
+          </div>
+        </section>
 
-        </div>
+        <aside className="card chapter-tools-aside ui-scroll" aria-label="章节诊断与评审">
+            <ChapterDiagnosisTools
+              chapter={chapter}
+              diagnosisIssues={diagnosisIssues}
+              diagnosisMetrics={diagnosisMetrics}
+              diagnosisScore={diagnosisScore}
+              diagnosisSummary={diagnosisSummary}
+              diagnosisInsights={diagnosisInsights}
+              rulePackLabel={rulePackLabel}
+              diagnosisPhase={diagnosisPhase}
+              slowBrake={slowBrake}
+              onSlowBrakeChange={setSlowBrake}
+              busy={busy}
+              diagnosisAction={diagnosisAction}
+              hasChapterContent={hasChapterContent}
+              runDiagnosis={runDiagnosis}
+              runDiagnosisFix={runDiagnosisFix}
+              fillDiagnosisRegenerateFeedback={fillDiagnosisRegenerateFeedback}
+              runLocalFixPreview={runLocalFixPreview}
+              fixPreviewIssueId={fixPreviewIssueId}
+              contentStale={contentStale}
+              peerReview={peerReview}
+              peerReviewBusy={peerReviewBusy}
+              runPeerReview={runPeerReview}
+              creatorInterpretation={creatorInterpretation}
+              onCreatorInterpretationChange={setCreatorInterpretation}
+              creatorSynthesizeBusy={creatorSynthesizeBusy}
+              runCreatorSynthesis={runCreatorSynthesis}
+              fillPeerReviewRegenerateFeedback={fillPeerReviewRegenerateFeedback}
+              creatorSynthesizeMeta={creatorSynthesizeMeta}
+              loadQuality={loadQuality}
+              qualityBusy={qualityBusy}
+              quality={quality}
+            />
+        </aside>
+      </div>
+    </div>
+  );
+}
 
-        <div className="chapter-side-section">
-        <h3 className="panel-title">多 AI 评审</h3>
+type ChapterDiagnosisToolsProps = {
+  chapter: Chapter;
+  diagnosisIssues: DiagnosisIssue[];
+  diagnosisMetrics: DiagnosisMetrics | null;
+  diagnosisScore: number | null;
+  diagnosisSummary: string;
+  diagnosisInsights: DiagnosisInsight[];
+  rulePackLabel: string;
+  diagnosisPhase: DiagnosisPhase;
+  slowBrake: boolean;
+  onSlowBrakeChange: (v: boolean) => void;
+  busy: boolean;
+  diagnosisAction: "save" | "save_ref" | "run" | "fix" | null;
+  hasChapterContent: boolean;
+  runDiagnosis: () => void;
+  runDiagnosisFix: () => void;
+  fillDiagnosisRegenerateFeedback: () => void;
+  runLocalFixPreview: (issueId: string) => void | Promise<void>;
+  fixPreviewIssueId: string | null;
+  contentStale: boolean;
+  peerReview: PeerReviewReport | null;
+  peerReviewBusy: boolean;
+  runPeerReview: () => void;
+  creatorInterpretation: string;
+  onCreatorInterpretationChange: (v: string) => void;
+  creatorSynthesizeBusy: boolean;
+  runCreatorSynthesis: () => void;
+  fillPeerReviewRegenerateFeedback: () => void;
+  creatorSynthesizeMeta: string;
+  loadQuality: () => void;
+  qualityBusy: boolean;
+  quality: QualityReport | null;
+};
+
+function ChapterDiagnosisTools({
+  chapter,
+  diagnosisIssues,
+  diagnosisMetrics,
+  diagnosisScore,
+  diagnosisSummary,
+  diagnosisInsights,
+  rulePackLabel,
+  diagnosisPhase,
+  slowBrake,
+  onSlowBrakeChange,
+  busy,
+  diagnosisAction,
+  hasChapterContent,
+  runDiagnosis,
+  runDiagnosisFix,
+  fillDiagnosisRegenerateFeedback,
+  runLocalFixPreview,
+  fixPreviewIssueId,
+  contentStale,
+  peerReview,
+  peerReviewBusy,
+  runPeerReview,
+  creatorInterpretation,
+  onCreatorInterpretationChange,
+  creatorSynthesizeBusy,
+  runCreatorSynthesis,
+  fillPeerReviewRegenerateFeedback,
+  creatorSynthesizeMeta,
+  loadQuality,
+  qualityBusy,
+  quality,
+}: ChapterDiagnosisToolsProps) {
+  return (
+    <div className="chapter-tools-aside-inner">
+      <ChapterDiagnosisPanel
+        chapter={chapter}
+        issues={diagnosisIssues}
+        metrics={diagnosisMetrics}
+        score={diagnosisScore}
+        summary={diagnosisSummary}
+        insights={diagnosisInsights}
+        rulePackLabel={rulePackLabel}
+        phase={diagnosisPhase}
+        slowBrake={slowBrake}
+        onSlowBrakeChange={onSlowBrakeChange}
+        busy={busy}
+        runBusy={diagnosisAction === "run"}
+        fixBusy={diagnosisAction === "fix"}
+        saveBusy={diagnosisAction === "save"}
+        hasContent={hasChapterContent}
+        disabled={busy}
+        onRun={runDiagnosis}
+        onFixErrors={runDiagnosisFix}
+        onFillRegenerate={fillDiagnosisRegenerateFeedback}
+        onFixIssue={runLocalFixPreview}
+        fixPreviewIssueId={fixPreviewIssueId}
+        contentStale={contentStale}
+      />
+      <div className="chapter-side-section">
+        <h3 className="panel-title">连续性联合评审</h3>
         <PeerReviewPanel
           report={peerReview}
           busy={peerReviewBusy}
           disabled={busy || !hasChapterContent}
           onRun={runPeerReview}
+          creatorInterpretation={creatorInterpretation}
+          onCreatorInterpretationChange={onCreatorInterpretationChange}
+          synthesizeBusy={creatorSynthesizeBusy}
+          onSynthesize={runCreatorSynthesis}
+          onFillRegenerate={fillPeerReviewRegenerateFeedback}
+          synthesizeMeta={creatorSynthesizeMeta}
         />
-
-        </div>
-
-        <div className="chapter-side-section">
+      </div>
+      <div className="chapter-side-section">
         <h3 className="panel-title">质量报告</h3>
         <BusyButton
           type="button"
@@ -1165,25 +1424,28 @@ export function ChapterEditor({
         >
           运行评估
         </BusyButton>
-        {quality && (
+        {quality ? (
           <>
-            <p style={{ fontSize: "1.5rem", color: "var(--accent)" }}>{quality.overall_score.toFixed(1)}</p>
-            <ul style={{ listStyle: "none", fontSize: "0.8rem", marginTop: "0.5rem" }}>
+            <p style={{ fontSize: "1.5rem", color: "var(--accent)" }}>
+              {quality.overall_score.toFixed(1)}
+            </p>
+            <ul style={{ listStyle: "none", fontSize: "0.85rem", marginTop: "0.5rem" }}>
               {quality.dimensions.map((d) => (
                 <li key={d.dimension} style={{ marginBottom: "0.35rem" }}>
-                  <span style={{ color: d.passed ? "var(--success)" : "var(--warn)" }}>{d.dimension}</span>: {d.score}
+                  <span style={{ color: d.passed ? "var(--success)" : "var(--warn)" }}>
+                    {d.dimension}
+                  </span>
+                  : {d.score}
                 </li>
               ))}
             </ul>
-            {quality.suggestions.length > 0 && (
-              <p style={{ marginTop: "0.75rem", fontSize: "0.8rem", color: "var(--muted)" }}>
+            {quality.suggestions.length > 0 ? (
+              <p style={{ marginTop: "0.75rem", fontSize: "0.85rem", color: "var(--muted)" }}>
                 {quality.suggestions.join("；")}
               </p>
-            )}
+            ) : null}
           </>
-        )}
-        </div>
-      </aside>
+        ) : null}
       </div>
     </div>
   );

@@ -111,6 +111,29 @@ export default function BookWorkspacePage() {
       "世界观已生成，可在「世界观」页查看"
     );
 
+  const addChapterAtEnd = async () => {
+    await runBtn(
+      "add-chapter",
+      "正在添加章节…",
+      async () => {
+        const sorted = [...chapters].sort((a, b) => a.order_index - b.order_index);
+        const insertAfter = sorted.length ? sorted[sorted.length - 1].order_index : null;
+        const out = await api.post<{ chapter_id: string; order_index: number; title: string }>(
+          `/books/${id}/outline/chapters`,
+          {
+            title: `第${sorted.length + 1}章`,
+            insert_after: insertAfter,
+          }
+        );
+        const chs = await api.get<Chapter[]>(`/books/${id}/chapters`);
+        setChapters(chs);
+        const created = chs.find((c) => c.id === out.chapter_id);
+        if (created) setActiveChapter(created);
+        return `已添加「${out.title}」`;
+      }
+    );
+  };
+
   const resetOutline = async () => {
     if (!confirm("将删除全书分卷与章节（含已写正文），并恢复为空白第一章。确定继续？")) return;
     await runBtn(
@@ -223,7 +246,10 @@ export default function BookWorkspacePage() {
         </nav>
       </AppTopBar>
 
-      <main style={{ flex: 1, padding: "1rem 1.5rem" }}>
+      <main
+        className={tab === "write" || chapterGenerating ? "book-workspace-main book-workspace-main--write" : undefined}
+        style={{ flex: 1, padding: tab === "write" || chapterGenerating ? undefined : "1rem 1.5rem" }}
+      >
         <ActionStatusBar status={action.status} onDismiss={action.clear} />
         {chapterGenerating && tab !== "write" && activeChapter && (
           <div
@@ -250,18 +276,34 @@ export default function BookWorkspacePage() {
         )}
 
         {tab === "write" && !chapterGenerating && !activeChapter && (
-          <div className="card">
-            <p style={{ color: "var(--muted)" }}>暂无章节，请先到「大纲」设定章节数并拆分阶段，或重置后从「写作」逐章生成正文。</p>
+          <div className="card" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+            <p style={{ color: "var(--muted)", margin: 0 }}>
+              暂无章节。可点击下方添加第一章，或到「大纲」批量设定章节数。
+            </p>
+            <ChapterNavigator
+              chapters={[]}
+              onSelect={() => {}}
+              onAddChapter={addChapterAtEnd}
+              addChapterBusy={activeBtn === "add-chapter"}
+              addChapterDisabled={actionBusy}
+            />
           </div>
         )}
 
         {(tab === "write" || chapterGenerating) && activeChapter && (
-          <div style={{ display: tab === "write" ? "block" : "none" }} aria-hidden={tab !== "write"}>
+          <div
+            className="write-page-shell"
+            style={{ display: tab === "write" ? "block" : "none" }}
+            aria-hidden={tab !== "write"}
+          >
             <ChapterNavigator
               chapters={chapters}
               activeId={activeChapter.id}
               lockOtherChapters={chapterGenerating}
               onSelect={(ch) => setActiveChapter(ch)}
+              onAddChapter={addChapterAtEnd}
+              addChapterBusy={activeBtn === "add-chapter"}
+              addChapterDisabled={actionBusy || chapterGenerating}
             />
             <ChapterEditor
               key={activeChapter.id}
@@ -287,9 +329,9 @@ export default function BookWorkspacePage() {
           <div>
             <NarrativeLogicPanel bookId={id} onStudied={() => void load()} />
             <section className="card" style={{ marginBottom: "1rem" }}>
-              <h3 className="panel-title">阶段与章节</h3>
+              <h3 className="panel-title">大纲与章节</h3>
               <p className="panel-subtitle">
-                流程：配置规则引擎 → 学习叙事逻辑 → 拆分阶段 → 创建章节卡 → 到「写作」页逐章生成正文，并进行节奏检查与修正。
+                流程：配置诊断规则 → 学习叙事逻辑 → 选择「全书一次性」或「分阶段」生成大纲 → 到「写作」页逐章生成正文。
               </p>
             <div
               style={{
@@ -332,6 +374,7 @@ export default function BookWorkspacePage() {
                 chapterCount={outlineChapterCount}
                 userFeedback={outlineFeedback}
                 chapterSlotCount={chapters.length}
+                writtenChapterCount={chapters.filter((c) => (c.content || "").trim()).length}
                 disabled={actionBusy}
                 activeBtn={activeBtn}
                 runBtn={runBtn}
@@ -386,7 +429,7 @@ export default function BookWorkspacePage() {
         {tab === "world" && (
           <div>
             <p style={{ fontSize: "0.85rem", color: "var(--muted)", marginBottom: "0.75rem" }}>
-              世界观提供人物、势力与规则基础；规则引擎 V2 会在章节生成时结合世界观、章节卡和记忆上下文控制正文。
+              世界观提供人物、势力与规则基础；诊断规则包会在章节生成与诊断时结合世界观、章节卡和记忆上下文约束正文。
             </p>
             <div className="card">
             <BusyButton
@@ -515,7 +558,7 @@ function BookRuleAnalyticsPanel({
   if (!analytics) {
     return (
       <section className="card" style={{ marginBottom: "1rem" }}>
-        <p style={{ color: "var(--muted)", margin: 0 }}>正在加载规则引擎分析…</p>
+        <p style={{ color: "var(--muted)", margin: 0 }}>正在加载章节诊断分析…</p>
       </section>
     );
   }
@@ -529,7 +572,7 @@ function BookRuleAnalyticsPanel({
     <section className="card" style={{ marginBottom: "1rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", alignItems: "center" }}>
         <div>
-          <h3 className="panel-title">规则引擎 V2 分析</h3>
+          <h3 className="panel-title">全书诊断分析</h3>
           <p className="panel-subtitle" style={{ marginBottom: 0 }}>
             已写 {analytics.generated_count} 章 · 已检查 {analytics.checked_count} 章 · 通过率 {Math.round(analytics.pass_rate * 100)}%
           </p>
@@ -584,11 +627,16 @@ function MetricCard({ label, value }: { label: string; value: string | number })
 
 function NovelRuleConfigPanel({ bookId, onSaved }: { bookId: string; onSaved: () => void }) {
   const [config, setConfig] = useState<NovelConfig | null>(null);
+  const [packLabel, setPackLabel] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
     api.get<NovelConfig>(`/books/${bookId}/novel-config`).then(setConfig);
+    api
+      .get<{ pack_label: string }>(`/books/${bookId}/diagnosis/rule-pack`)
+      .then((p) => setPackLabel(p.pack_label))
+      .catch(() => setPackLabel(""));
   }, [bookId]);
 
   const update = <K extends keyof NovelConfig>(key: K, value: NovelConfig[K]) => {
@@ -631,15 +679,17 @@ function NovelRuleConfigPanel({ bookId, onSaved }: { bookId: string; onSaved: ()
   };
 
   if (!config) {
-    return <div className="card"><p style={{ color: "var(--muted)" }}>正在加载小说规则引擎 V2 配置…</p></div>;
+    return <div className="card"><p style={{ color: "var(--muted)" }}>正在加载诊断规则配置…</p></div>;
   }
 
   return (
     <div className="card" style={{ display: "grid", gap: "0.75rem" }}>
       <div>
-        <h3 className="panel-title">小说规则引擎 V2</h3>
+        <h3 className="panel-title">诊断规则配置</h3>
         <p className="panel-subtitle" style={{ marginBottom: 0 }}>
-          按题材和平台控制章节卡、动态 Prompt、节奏检查与一键修节奏。修改后建议重新检查已写章节。
+          按题材规则包与平台参数驱动章节卡、AI 诊断与局部修复。当前题材包：
+          {packLabel ? ` ${packLabel}` : " （加载中）"}
+          。修改后建议对已写章节重新诊断。
         </p>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "0.75rem" }}>

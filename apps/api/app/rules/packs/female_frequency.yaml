@@ -1,0 +1,24 @@
+id: female_frequency
+label: 女频基础
+inherits:
+  - base_webnovel
+genre_keywords:
+  - 女频
+  - 宅斗
+  - 宫斗
+  - 古言
+weights:
+  character: 1.15
+  hook: 1.1
+config_patch:
+  style: 爽文
+  dialogue_ratio: 0.6
+  conflict_ratio: 0.72
+  plot_drive:
+    - 利益冲突
+    - 身份压制
+    - 情绪反杀
+  shuangdian:
+    - 打脸
+    - 身份压制逆转
+    - 情绪反杀

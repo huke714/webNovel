@@ -16,9 +16,15 @@ from app.database import async_session_factory, get_db
 from app.models import Book, Chapter, User
 from app.services.book_export import build_chapter_export, content_disposition_attachment
 from app.services.chapter_clear import clear_chapter_content_and_sync
+from app.services.chapter_reference_sync import sync_chapter_reference_after_save
 from app.services.chapter_outline_sync import sync_chapter_outline_from_content
-from app.services.peer_review import review_chapter
-from app.services.consistency import ConsistencyService
+from app.services.peer_review import review_chapter, synthesize_creator_interpretation
+from app.services.chapter_diagnosis import ChapterDiagnosisService
+from app.services.chapter_diagnosis.issue_utils import (
+    diagnosis_to_consistency,
+    diagnosis_to_pace,
+    issues_from_meta,
+)
 from app.services.chapter_title import generate_chapter_title_from_content
 from app.services.chapter_stage_context import _title_style_hint
 from app.services.book_export import html_to_plain
@@ -27,7 +33,6 @@ from app.config import get_settings
 from app.services.router_factory import get_model_router
 from app.services.memory import MemoryService
 from app.services.polish import PolishService
-from app.services.pace_service import PaceService
 from app.services.quality_evaluator import QualityEvaluator
 from app.services.novel_rule_engine import enrich_outline_with_chapter_card, get_novel_config
 from webnovel_shared.schemas import (
@@ -37,7 +42,11 @@ from webnovel_shared.schemas import (
     ChapterClearOut,
     ChapterRegenerateRequest,
     ChapterPeerReviewRequest,
+    CreatorInterpretationOut,
+    PeerReviewSynthesizeRequest,
     ChapterOut,
+    ChapterReferenceSyncOut,
+    ChapterUpdateOut,
     PeerReviewReport,
     MemoryContextOut,
     PaceReportOut,
@@ -46,6 +55,12 @@ from webnovel_shared.schemas import (
     QualityReport,
     ChapterAnalytics,
     ConsistencyReportOut,
+    DiagnosisFixApplyRequest,
+    DiagnosisFixPreviewOut,
+    DiagnosisFixPreviewRequest,
+    DiagnosisFixRequest,
+    DiagnosisInsight,
+    DiagnosisReportOut,
 )
 
 router = APIRouter(tags=["chapters"])
@@ -100,11 +115,15 @@ async def export_chapter(
     )
 
 
-@router.patch("/chapters/{chapter_id}", response_model=ChapterOut)
+@router.patch("/chapters/{chapter_id}", response_model=ChapterUpdateOut)
 async def update_chapter(
     chapter_id: uuid.UUID,
     body: dict,
-    check_consistency: bool = Query(False, description="保存后自动连贯性校验"),
+    check_consistency: bool = Query(False, description="保存后自动章节诊断"),
+    sync_reference: bool = Query(
+        False,
+        description="保存后根据正文生成本章摘要并同步大纲（写入记忆，不诊断）",
+    ),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -122,10 +141,30 @@ async def update_chapter(
             body["outline_snapshot"] or {},
             config=get_novel_config(book),
         )
-    if check_consistency and (ch.content or "").strip():
-        consistency = ConsistencyService(db)
-        await consistency.check_and_persist(ch, ch.book_id, chapter_id, ch.content)
-    return _chapter_out(ch)
+
+    reference_sync: ChapterReferenceSyncOut | None = None
+    has_body = bool((ch.content or "").strip())
+
+    if check_consistency and has_body:
+        diagnosis = ChapterDiagnosisService(db)
+        await diagnosis.run_and_persist(ch, ch.book_id, chapter_id, ch.content)
+    elif sync_reference and has_body:
+        try:
+            result = await sync_chapter_reference_after_save(db, chapter_id)
+            reference_sync = ChapterReferenceSyncOut(
+                summary_updated=result.summary_updated,
+                outline_synced=result.outline_synced,
+                message=result.message,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"保存后同步参考信息失败：{e}") from e
+        await db.refresh(ch)
+
+    await db.flush()
+    await db.refresh(ch)
+    return ChapterUpdateOut(chapter=_chapter_out(ch), reference_sync=reference_sync)
 
 
 @router.post("/chapters/{chapter_id}/outline/enrich", response_model=ChapterOut)
@@ -215,25 +254,184 @@ async def generate_chapter_title_endpoint(
     return ChapterTitleGenerateOut(title=title)
 
 
-@router.post("/chapters/{chapter_id}/consistency-check", response_model=ConsistencyReportOut)
-async def consistency_check(
+@router.post("/chapters/{chapter_id}/diagnosis/run", response_model=DiagnosisReportOut)
+async def diagnosis_run(
     chapter_id: uuid.UUID,
+    slow_brake: bool = Query(False, description="减速模式：放宽推进类规则"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     ch = await _get_chapter_owned(db, chapter_id, user.id)
     text = (ch.content or "").strip()
     if not text:
-        raise HTTPException(status_code=400, detail="章节正文为空，无法校验")
-    consistency = ConsistencyService(db)
+        raise HTTPException(status_code=400, detail="章节正文为空，无法诊断")
+    svc = ChapterDiagnosisService(db)
     try:
-        issues = await consistency.check_and_persist(ch, ch.book_id, chapter_id, ch.content or "")
+        issues, metrics, summary = await svc.run_and_persist(
+            ch, ch.book_id, chapter_id, text, slow_brake=slow_brake
+        )
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"连贯性校验失败：{e}") from e
-    return ConsistencyReportOut(
+        raise HTTPException(status_code=502, detail=f"章节诊断失败：{e}") from e
+    snap = (ch.generation_meta or {}).get("diagnosis_snapshot") if isinstance(ch.generation_meta, dict) else {}
+    insights = (
+        [DiagnosisInsight.model_validate(i) for i in snap.get("insights", [])]
+        if isinstance(snap, dict)
+        else []
+    )
+    return svc.to_report(
+        chapter_id,
+        issues,
+        metrics,
+        summary,
+        content=ch.content,
+        insights=insights,
+        rule_pack_id=str(snap.get("rule_pack_id", "")) if isinstance(snap, dict) else "",
+        rule_pack_label=str(snap.get("rule_pack_label", "")) if isinstance(snap, dict) else "",
+    )
+
+
+@router.get("/chapters/{chapter_id}/diagnosis/latest", response_model=DiagnosisReportOut)
+async def diagnosis_latest(
+    chapter_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    issues = issues_from_meta(ch.generation_meta)
+    snap = (ch.generation_meta or {}).get("diagnosis_snapshot") if isinstance(ch.generation_meta, dict) else None
+    metrics_data = snap.get("metrics") if isinstance(snap, dict) else (ch.generation_meta or {}).get("pace_metrics")
+    from webnovel_shared.schemas import DiagnosisMetrics
+
+    metrics = DiagnosisMetrics.model_validate(metrics_data or {})
+    summary = str(snap.get("summary") or "") if isinstance(snap, dict) else ""
+    score = float(snap.get("score", metrics.rule_score)) if isinstance(snap, dict) else metrics.rule_score
+    insights = (
+        [DiagnosisInsight.model_validate(i) for i in snap.get("insights", [])]
+        if isinstance(snap, dict)
+        else []
+    )
+    return DiagnosisReportOut(
         chapter_id=chapter_id,
         issues=issues,
-        has_blocking=any(i.severity == "block" for i in issues),
+        metrics=metrics,
+        insights=insights,
+        score=score,
+        passed=not any(i.severity == "error" for i in issues),
+        has_blocking=any(i.severity == "error" for i in issues),
+        summary=summary or ("暂无诊断记录" if not issues else ""),
+        content=ch.content,
+        rule_pack_id=str(snap.get("rule_pack_id", "")) if isinstance(snap, dict) else "",
+        rule_pack_label=str(snap.get("rule_pack_label", "")) if isinstance(snap, dict) else "",
+    )
+
+
+@router.post("/chapters/{chapter_id}/diagnosis/fix", response_model=DiagnosisReportOut)
+async def diagnosis_fix(
+    chapter_id: uuid.UUID,
+    body: DiagnosisFixRequest | None = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    text = (ch.content or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="章节正文为空，无法修复")
+    svc = ChapterDiagnosisService(db)
+    req = body or DiagnosisFixRequest()
+    try:
+        final, issues, metrics, auto_fixed, attempts = await svc.fix_and_persist(
+            ch,
+            ch.book_id,
+            chapter_id,
+            text,
+            auto_apply=req.auto_apply,
+            request=req,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"章节修复失败：{e}") from e
+    summary = ""
+    snap = (ch.generation_meta or {}).get("diagnosis_snapshot")
+    if isinstance(snap, dict):
+        summary = str(snap.get("summary") or "")
+    insights = []
+    if isinstance(snap, dict) and snap.get("insights"):
+        insights = [DiagnosisInsight.model_validate(i) for i in snap["insights"]]
+    return svc.to_report(
+        chapter_id,
+        issues,
+        metrics,
+        summary,
+        auto_fixed=auto_fixed,
+        repair_attempts=attempts,
+        content=final if req.auto_apply else None,
+        insights=insights,
+        rule_pack_id=str(snap.get("rule_pack_id", "")) if isinstance(snap, dict) else "",
+        rule_pack_label=str(snap.get("rule_pack_label", "")) if isinstance(snap, dict) else "",
+    )
+
+
+@router.post("/chapters/{chapter_id}/diagnosis/fix-preview", response_model=DiagnosisFixPreviewOut)
+async def diagnosis_fix_preview(
+    chapter_id: uuid.UUID,
+    body: DiagnosisFixPreviewRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    text = (ch.content or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="章节正文为空")
+    svc = ChapterDiagnosisService(db)
+    try:
+        return await svc.preview_local_fix(ch, ch.book_id, chapter_id, body.issue_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"局部修复预览失败：{e}") from e
+
+
+@router.post("/chapters/{chapter_id}/diagnosis/fix-apply", response_model=DiagnosisReportOut)
+async def diagnosis_fix_apply(
+    chapter_id: uuid.UUID,
+    body: DiagnosisFixApplyRequest,
+    slow_brake: bool = Query(False),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    svc = ChapterDiagnosisService(db)
+    try:
+        _, report = await svc.apply_local_fix(
+            ch, ch.book_id, chapter_id, body, slow_brake=slow_brake
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"局部修复应用失败：{e}") from e
+    return report
+
+
+@router.post("/chapters/{chapter_id}/consistency-check", response_model=ConsistencyReportOut)
+async def consistency_check(
+    chapter_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """已合并至章节诊断；保留兼容，返回语义类问题子集。"""
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    text = (ch.content or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="章节正文为空，无法校验")
+    svc = ChapterDiagnosisService(db)
+    try:
+        issues, _, _ = await svc.run_and_persist(ch, ch.book_id, chapter_id, text)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"连贯性校验失败：{e}") from e
+    legacy = [diagnosis_to_consistency(i) for i in issues if i.rule_id.startswith("consistency.")]
+    return ConsistencyReportOut(
+        chapter_id=chapter_id,
+        issues=legacy,
+        has_blocking=any(i.severity == "block" for i in legacy),
         content=ch.content,
     )
 
@@ -245,63 +443,53 @@ async def consistency_fix(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    ch = await _get_chapter_owned(db, chapter_id, user.id)
-    text = (ch.content or "").strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="章节正文为空，无法修订")
-    consistency = ConsistencyService(db)
-    try:
-        issues = await consistency.check(ch.book_id, chapter_id, text)
-        if not issues:
-            await consistency.check_and_persist(ch, ch.book_id, chapter_id, text)
-            return ConsistencyReportOut(
-                chapter_id=chapter_id, issues=[], has_blocking=False, content=text
-            )
-
-        fixed = await consistency.fix(ch.book_id, chapter_id, text, issues)
-        auto_fixed = fixed != text
-        if auto_apply and auto_fixed:
-            ch.content = fixed
-            text = fixed
-        issues = await consistency.check_and_persist(ch, ch.book_id, chapter_id, text)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=502,
-            detail=f"连贯性修订失败（请检查 API Key 或稍后重试）：{e}",
-        ) from e
+    """已合并至章节诊断修复；保留兼容。"""
+    report = await diagnosis_fix(
+        chapter_id,
+        DiagnosisFixRequest(severity_filter="all", auto_apply=auto_apply),
+        user,
+        db,
+    )
+    legacy = [diagnosis_to_consistency(i) for i in report.issues if i.rule_id.startswith("consistency.")]
     return ConsistencyReportOut(
         chapter_id=chapter_id,
-        issues=issues,
-        has_blocking=any(i.severity == "block" for i in issues),
-        auto_fixed=auto_fixed and auto_apply,
-        content=text if auto_apply else None,
+        issues=legacy,
+        has_blocking=report.has_blocking,
+        auto_fixed=report.auto_fixed,
+        content=report.content,
     )
 
 
 @router.post("/chapters/{chapter_id}/pace-check", response_model=PaceReportOut)
 async def pace_check(
     chapter_id: uuid.UUID,
+    slow_brake: bool = Query(False),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    ch = await _get_chapter_owned(db, chapter_id, user.id)
-    text = (ch.content or "").strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="章节正文为空，无法校验节奏")
-    svc = PaceService(db)
-    try:
-        issues, metrics = await svc.check_and_persist(ch, ch.book_id, chapter_id, text)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"节奏校验失败：{e}") from e
+    """已合并至章节诊断；保留兼容，返回结构/节奏类问题子集。"""
+    report = await diagnosis_run(chapter_id, slow_brake=slow_brake, user=user, db=db)
+    from webnovel_shared.schemas import PaceMetrics
+
+    pace_issues = [diagnosis_to_pace(i) for i in report.issues if i.rule_id.startswith("pace.")]
+    metrics = PaceMetrics(
+        word_count=report.metrics.word_count,
+        conflict_hits=report.metrics.conflict_hits,
+        hook_hits=report.metrics.hook_hits,
+        shuangdian_hits=report.metrics.shuangdian_hits,
+        dialogue_ratio=report.metrics.dialogue_ratio,
+        environment_ratio=report.metrics.environment_ratio,
+        inner_monologue_ratio=report.metrics.inner_monologue_ratio,
+        longest_flat_segment=report.metrics.longest_flat_segment,
+        rule_score=report.metrics.rule_score,
+    )
     return PaceReportOut(
         chapter_id=chapter_id,
-        issues=issues,
+        issues=pace_issues,
         metrics=metrics,
-        passed=not any(i.severity == "block" for i in issues),
-        has_blocking=any(i.severity == "block" for i in issues),
-        content=ch.content,
+        passed=report.passed,
+        has_blocking=report.has_blocking,
+        content=report.content,
     )
 
 
@@ -312,47 +500,36 @@ async def pace_fix(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    ch = await _get_chapter_owned(db, chapter_id, user.id)
-    text = (ch.content or "").strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="章节正文为空，无法修订节奏")
-    svc = PaceService(db)
-    try:
-        issues, metrics = await svc.check(ch.book_id, chapter_id, text)
-        if not issues:
-            await svc.check_and_persist(ch, ch.book_id, chapter_id, text)
-            return PaceReportOut(
-                chapter_id=chapter_id,
-                issues=[],
-                metrics=metrics,
-                passed=True,
-                has_blocking=False,
-                content=text,
-            )
-        fixed = await svc.fix(ch.book_id, chapter_id, text, issues, metrics)
-        auto_fixed = fixed != text
-        if auto_apply and auto_fixed:
-            ch.content = fixed
-            text = fixed
-        issues, metrics = await svc.check_and_persist(
-            ch,
-            ch.book_id,
-            chapter_id,
-            text,
-            pace_auto_fixed=auto_fixed and auto_apply,
-            repair_attempts=1 if auto_fixed else 0,
-        )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"节奏修订失败：{e}") from e
+    """已合并至章节诊断修复；保留兼容。"""
+    report = await diagnosis_fix(
+        chapter_id,
+        DiagnosisFixRequest(severity_filter="error", auto_apply=auto_apply),
+        user,
+        db,
+    )
+    from webnovel_shared.schemas import PaceMetrics
+
+    pace_issues = [diagnosis_to_pace(i) for i in report.issues if i.rule_id.startswith("pace.")]
+    metrics = PaceMetrics(
+        word_count=report.metrics.word_count,
+        conflict_hits=report.metrics.conflict_hits,
+        hook_hits=report.metrics.hook_hits,
+        shuangdian_hits=report.metrics.shuangdian_hits,
+        dialogue_ratio=report.metrics.dialogue_ratio,
+        environment_ratio=report.metrics.environment_ratio,
+        inner_monologue_ratio=report.metrics.inner_monologue_ratio,
+        longest_flat_segment=report.metrics.longest_flat_segment,
+        rule_score=report.metrics.rule_score,
+    )
     return PaceReportOut(
         chapter_id=chapter_id,
-        issues=issues,
+        issues=pace_issues,
         metrics=metrics,
-        passed=not any(i.severity == "block" for i in issues),
-        has_blocking=any(i.severity == "block" for i in issues),
-        auto_fixed=auto_fixed and auto_apply,
-        repair_attempts=1 if auto_fixed else 0,
-        content=text if auto_apply else None,
+        passed=report.passed,
+        has_blocking=report.has_blocking,
+        auto_fixed=report.auto_fixed,
+        repair_attempts=report.repair_attempts,
+        content=report.content,
     )
 
 
@@ -522,14 +699,39 @@ async def chapter_peer_review(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """多 AI 并行评审本章：各评审模型独立打分并给出修改意见（主创作模型不参与）。"""
+    """多 AI 连续性联合评审本章：结合前文与长期设定，各评审模型独立分析（主创作模型不参与）。"""
     ch = await _get_chapter_owned(db, chapter_id, user.id)
     try:
         return await review_chapter(db, ch, content=body.content if body else None)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"多 AI 评审失败：{e}") from e
+        raise HTTPException(status_code=502, detail=f"连续性联合评审失败：{e}") from e
+
+
+@router.post(
+    "/chapters/{chapter_id}/peer-review/synthesize",
+    response_model=CreatorInterpretationOut,
+)
+async def chapter_peer_review_synthesize(
+    chapter_id: uuid.UUID,
+    body: PeerReviewSynthesizeRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """主创作模型理解各评审意见，生成可编辑的主创理解。"""
+    ch = await _get_chapter_owned(db, chapter_id, user.id)
+    try:
+        return await synthesize_creator_interpretation(
+            db,
+            ch,
+            body.report,
+            content=body.content,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"主创理解生成失败：{e}") from e
 
 
 @router.get("/chapters/{chapter_id}/quality-report", response_model=QualityReport)

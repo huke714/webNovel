@@ -5,7 +5,7 @@ import Link from "next/link";
 
 const THEME_CHARS = ["读", "不", "如", "写"];
 
-const PARTICLES = Array.from({ length: 10 }, (_, i) => ({
+const PARTICLES = Array.from({ length: 32 }, (_, i) => ({
   left: `${(i * 37 + 11) % 94 + 3}%`,
   top: `${(i * 53 + 19) % 88 + 6}%`,
   delay: `${(i % 10) * 0.35}s`,
@@ -13,10 +13,10 @@ const PARTICLES = Array.from({ length: 10 }, (_, i) => ({
   size: 1.5 + (i % 5) * 0.5,
 }));
 
-const WATERMARKS = ["世", "界", "线", "章"];
+const WATERMARKS = ["线", "岔", "未", "知", "笔", "章"];
 
 const FEATURES = [
-  { title: "规则引擎", desc: "按题材、平台与节奏约束生成行为" },
+  { title: "章节诊断", desc: "统一检查设定连贯、节奏与章节卡兑现" },
   { title: "章节卡", desc: "每章明确事件、冲突、收益与钩子" },
   { title: "节奏修正", desc: "生成后检查推进、爽点与弱钩子" },
   { title: "长篇记忆", desc: "结合世界观、人物、伏笔与前文摘要" },
@@ -135,7 +135,7 @@ export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界
       <div className="hero-splash-content">
         <p className="hero-splash-brand">世界线编辑器</p>
 
-        <h1 className="hero-splash-title" aria-label="世界线编辑器，规则驱动的 AI 长篇网文工作台">
+        <h1 className="hero-splash-title" aria-label="读不如写，动笔的你就是下一个江南">
           <span className="hero-splash-mega" aria-hidden>
             {THEME_CHARS.map((ch, i) => (
               <span
@@ -154,20 +154,21 @@ export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界
             ))}
           </span>
           <span className="hero-splash-line hero-splash-line--2">
-            <span className="hero-splash-line-prefix">规则驱动的长篇网文</span>
+            <span className="hero-splash-line-prefix">动笔的你就是下一个</span>
             <span className="hero-splash-name-wrap">
-              <em className="hero-splash-name">世界线编辑器</em>
+              <em className="hero-splash-name">江南</em>
               <span className="hero-splash-name-halo" aria-hidden />
             </span>
+            <span className="hero-splash-exclaim">！</span>
           </span>
         </h1>
 
         {isLanding ? (
           <>
             <p className="hero-splash-sub">
-              用 Novel Rule Engine V2 控制题材节奏、章节卡、正文生成与自动修正。
+              每一次落笔，都是一条尚未被写定的分叉。
               <br />
-              <span className="hero-splash-sub-accent">让 AI 从自由发挥变成可持续的创作流水线</span>
+              <span className="hero-splash-sub-accent">在无限可能里，编织属于你的故事线</span>
             </p>
             <div className="hero-splash-actions">
               <Link href="/dashboard" className="btn btn-primary hero-splash-cta hero-splash-cta--primary">
@@ -212,7 +213,7 @@ export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界
         )}
       </div>
 
-      {isLanding ? <footer className="hero-splash-footer">简洁界面，稳定生成，持续追读</footer> : null}
+      {isLanding ? <footer className="hero-splash-footer">写作没有标准答案，只有下一条世界线</footer> : null}
     </div>
   );
 }

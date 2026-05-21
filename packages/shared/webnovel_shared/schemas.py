@@ -158,6 +158,113 @@ class PaceReportOut(BaseModel):
     content: str | None = None
 
 
+# --- AI chapter diagnosis (unified consistency + rule engine) ---
+class DiagnosisIssue(BaseModel):
+    id: str = ""
+    rule_id: str = ""
+    dimension: str = "plot"  # world | character | timeline | continuity | plot | conflict | payoff | hook | pacing | style | commercial | custom
+    severity: str = "warning"  # error | warning | info
+    category: str = ""
+    message: str = ""
+    suggestion: str = ""
+    span_hint: str = ""
+    source: str = "deterministic"  # deterministic | llm | user
+    priority: int = 50
+    fixable: bool = True
+
+
+class DiagnosisMetrics(BaseModel):
+    word_count: int = 0
+    dialogue_ratio: float = 0.0
+    environment_ratio: float = 0.0
+    inner_monologue_ratio: float = 0.0
+    conflict_hits: int = 0
+    hook_hits: int = 0
+    shuangdian_hits: int = 0
+    longest_flat_segment: int = 0
+    rule_score: float = 0.0
+    dimension_scores: dict[str, float] = Field(default_factory=dict)
+
+
+class DiagnosisInsight(BaseModel):
+    plugin_id: str
+    title: str
+    dimension: str = "pacing"
+    summary: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class RulePackOut(BaseModel):
+    pack_id: str
+    pack_label: str
+    pack_ids: list[str] = Field(default_factory=list)
+    weights: dict[str, float] = Field(default_factory=dict)
+    rules_version: str = ""
+
+
+class DiagnosisFixPreviewRequest(BaseModel):
+    issue_id: str
+
+
+class DiagnosisFixPreviewOut(BaseModel):
+    chapter_id: UUID
+    issue_id: str
+    rule_id: str = ""
+    original_span: str = ""
+    proposed_span: str = ""
+    change_summary: str = ""
+    chapter_before: str = ""
+    chapter_after: str = ""
+    span_start: int = 0
+    span_end: int = 0
+
+
+class DiagnosisFixApplyRequest(BaseModel):
+    issue_id: str
+    chapter_after: str | None = None
+
+
+class DiagnosisSnapshotMeta(BaseModel):
+    version: str = "diagnosis-v1"
+    issues: list[DiagnosisIssue] = Field(default_factory=list)
+    metrics: DiagnosisMetrics = Field(default_factory=DiagnosisMetrics)
+    insights: list[DiagnosisInsight] = Field(default_factory=list)
+    score: float = 100.0
+    passed: bool = True
+    has_blocking: bool = False
+    checked_at: str | None = None
+    content_hash: str = ""
+    summary: str = ""
+    auto_fixed: bool = False
+    repair_attempts: int = 0
+    rule_pack_id: str = ""
+    rule_pack_label: str = ""
+    rule_pack_ids: list[str] = Field(default_factory=list)
+
+
+class DiagnosisReportOut(BaseModel):
+    chapter_id: UUID
+    issues: list[DiagnosisIssue] = Field(default_factory=list)
+    metrics: DiagnosisMetrics = Field(default_factory=DiagnosisMetrics)
+    insights: list[DiagnosisInsight] = Field(default_factory=list)
+    score: float = 100.0
+    passed: bool = True
+    has_blocking: bool = False
+    summary: str = ""
+    version: str = "diagnosis-v1"
+    auto_fixed: bool = False
+    repair_attempts: int = 0
+    content: str | None = None
+    rule_pack_id: str = ""
+    rule_pack_label: str = ""
+
+
+class DiagnosisFixRequest(BaseModel):
+    issue_ids: list[str] = Field(default_factory=list)
+    severity_filter: str = "error"  # error | warning | all
+    auto_apply: bool = True
+
+
 class BookRuleAnalyticsChapter(BaseModel):
     chapter_id: UUID
     order_index: int
@@ -222,6 +329,11 @@ class ChapterGenerationMeta(BaseModel):
     pace_checked_at: str | None = None
     pace_repair_attempts: int = 0
     rule_engine_version: str = ""
+    diagnosis_snapshot: DiagnosisSnapshotMeta | None = None
+    diagnosis_auto_fixed: bool = False
+    reference_synced_at: str | None = None
+    reference_summary_synced: bool = False
+    reference_outline_synced: bool = False
     last_regenerate_mode: str = ""
     last_user_feedback: str = ""
 
@@ -255,6 +367,17 @@ class ChapterGenerateRequest(BaseModel):
 
 class ChapterTitleGenerateOut(BaseModel):
     title: str
+
+
+class ChapterReferenceSyncOut(BaseModel):
+    summary_updated: bool = False
+    outline_synced: bool = False
+    message: str = ""
+
+
+class ChapterUpdateOut(BaseModel):
+    chapter: ChapterOut
+    reference_sync: ChapterReferenceSyncOut | None = None
 
 
 class ChapterClearOut(BaseModel):
@@ -437,6 +560,12 @@ class ChapterGenerateResult(BaseModel):
     pace_passed: bool = True
     pace_auto_fixed: bool = False
     pace_repair_attempts: int = 0
+    diagnosis_issues: list[DiagnosisIssue] = Field(default_factory=list)
+    diagnosis_metrics: DiagnosisMetrics = Field(default_factory=DiagnosisMetrics)
+    diagnosis_score: float = 100.0
+    diagnosis_passed: bool = True
+    diagnosis_auto_fixed: bool = False
+    diagnosis_repair_attempts: int = 0
 
 
 class ConsistencyReportOut(BaseModel):
@@ -653,7 +782,7 @@ class QualityReport(BaseModel):
 
 
 class ReviewerVerdict(BaseModel):
-    """单个评审模型的打分与意见。"""
+    """单个评审模型的连续性联合评审结果。"""
     provider: str
     model: str
     label: str = ""
@@ -663,10 +792,16 @@ class ReviewerVerdict(BaseModel):
     dimensions: list[DimensionScore] = Field(default_factory=list)
     suggestions: list[str] = Field(default_factory=list)
     error: str = ""
+    continuity_sections: dict[str, Any] = Field(
+        default_factory=dict,
+        description="八维连续性评审原始 JSON 分段",
+    )
+    top_issue: str = ""
+    rewrite_recommendation: str = ""
 
 
 class PeerReviewReport(BaseModel):
-    """多 AI 并行评审汇总。"""
+    """多 AI 连续性联合评审汇总。"""
     target_type: str  # chapter | outline
     target_id: UUID | None = None
     creator_provider: str = ""
@@ -677,6 +812,19 @@ class PeerReviewReport(BaseModel):
 
 class ChapterPeerReviewRequest(BaseModel):
     content: str | None = Field(None, description="不传则使用库中正文；可传编辑器当前文本")
+
+
+class PeerReviewSynthesizeRequest(BaseModel):
+    """将连续性联合评审结果交由主创作模型消化为主创理解。"""
+    report: PeerReviewReport
+    content: str | None = Field(None, description="可选：编辑器当前正文节选，供主创对照")
+
+
+class CreatorInterpretationOut(BaseModel):
+    """主创作对评审意见的理解与改稿导向。"""
+    interpretation: str = Field(description="主创理解全文，可供用户手动修正")
+    provider: str = ""
+    model: str = ""
 
 
 # --- Polish ---

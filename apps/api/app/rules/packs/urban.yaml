@@ -1,0 +1,21 @@
+id: urban
+label: 都市
+inherits:
+  - male_frequency
+genre_keywords:
+  - 都市
+  - 神豪
+  - 娱乐
+config_patch:
+  style: 都市爽文
+  plot_drive:
+    - 资源获取
+    - 身份反差
+    - 人脉扩张
+  shuangdian:
+    - 身份揭示
+    - 财富反馈
+    - 当众打脸
+  rhythm_rules:
+    - 每章必须出现现实利益变化
+    - 禁止长篇职场流水账
