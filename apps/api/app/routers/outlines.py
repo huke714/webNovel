@@ -45,7 +45,11 @@ router = APIRouter(prefix="/books/{book_id}/outline", tags=["outlines"])
 
 
 async def _assert_book(db: AsyncSession, book_id: uuid.UUID, user_id: uuid.UUID) -> Book:
-    result = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user_id))
+    role_result = await db.execute(select(User.role).where(User.id == user_id))
+    query = select(Book).where(Book.id == book_id)
+    if role_result.scalar_one_or_none() != "admin":
+        query = query.where(Book.user_id == user_id)
+    result = await db.execute(query)
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(404, "Book not found")
@@ -339,7 +343,10 @@ async def ensure_outline_chapter_slots(
     db: AsyncSession = Depends(get_db),
 ):
     """按目标章节数补齐占位章（无 AI 目录），便于逐章慢写。"""
-    result = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user.id))
+    query = select(Book).where(Book.id == book_id)
+    if user.role != "admin":
+        query = query.where(Book.user_id == user.id)
+    result = await db.execute(query)
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(404, "Book not found")

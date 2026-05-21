@@ -17,7 +17,7 @@ def _resolve_api_key(env_name: str, provider_name: str) -> str:
     if value in _INVALID_API_KEYS:
         raise ValueError(
             f"未配置 {env_name}（{provider_name}）。"
-            f"请在 http://localhost:3000/settings/ai 保存 API Key，或在 .env 中设置后重启 API。"
+            f"请在 http://localhost:4440/settings/ai 保存 API Key，或在 .env 中设置后重启 API。"
         )
     return value
 

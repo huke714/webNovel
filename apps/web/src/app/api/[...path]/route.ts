@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 const API_ORIGIN = (
   process.env.INTERNAL_API_URL ||
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/api\/?$/, "") ||
-  "http://127.0.0.1:8000"
+  "http://127.0.0.1:4441"
 ).replace(/\/$/, "");
 
 const HOP_BY_HOP = new Set([
@@ -48,7 +48,7 @@ function formatProxyError(err: unknown): { detail: string; status: number } {
   }
   if (combined.includes("econnrefused")) {
     return {
-      detail: `无法连接后端 API（${API_ORIGIN}），请先启动 API 并访问 http://localhost:8000/health`,
+      detail: `无法连接后端 API（${API_ORIGIN}），请先启动 API 并访问 http://localhost:4441/health`,
       status: 502,
     };
   }

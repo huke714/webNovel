@@ -1,25 +1,38 @@
+import axios, { AxiosError, type AxiosRequestConfig, type RawAxiosRequestHeaders } from "axios";
 import type { Chapter, ChapterGenerateResult, ChapterUpdateOut } from "@webnovel/shared";
+import {
+  clearStoredAuth,
+  emitAuthChanged,
+  getStoredAccessToken,
+  persistAuth,
+  type AuthResponse,
+} from "@/lib/auth";
 
 // 浏览器走 Next 同源代理 /api，避免 CORS；也可设 NEXT_PUBLIC_API_URL 直连后端
 const API_BASE =
   typeof window !== "undefined"
     ? process.env.NEXT_PUBLIC_API_URL || "/api"
-    : process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+    : process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4441";
 
-function errorFromResponse(status: number, statusText: string, bodyText: string): Error {
-  const text = bodyText.trim();
-  if (text.startsWith("{") || text.startsWith("[")) {
-    try {
-      const body = JSON.parse(text) as { detail?: string | { msg: string }[] };
-      if (typeof body.detail === "string") return new Error(body.detail);
-      if (Array.isArray(body.detail)) {
-        return new Error(body.detail.map((d) => d.msg).join("; "));
+function errorFromPayload(status: number, statusText: string, payload: unknown): Error {
+  if (typeof payload === "string") {
+    const text = payload.trim();
+    if (text.startsWith("{") || text.startsWith("[")) {
+      try {
+        return errorFromPayload(status, statusText, JSON.parse(text));
+      } catch {
+        /* 非 JSON 或格式不符，使用原始文本 */
       }
-    } catch {
-      /* 非 JSON 或格式不符，使用原始文本 */
+    }
+    if (text) return new Error(text);
+  }
+  if (payload && typeof payload === "object") {
+    const body = payload as { detail?: string | { msg: string }[] };
+    if (typeof body.detail === "string") return new Error(body.detail);
+    if (Array.isArray(body.detail)) {
+      return new Error(body.detail.map((d) => d.msg).join("; "));
     }
   }
-  if (text) return new Error(text);
   return new Error(statusText || `请求失败 (${status})`);
 }
 
@@ -46,25 +59,109 @@ function isLongRunningPath(path: string): boolean {
   );
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    signal:
-      options.signal ??
-      (typeof AbortSignal.timeout === "function" && isLongRunningPath(path)
-        ? AbortSignal.timeout(LONG_RUNNING_MS)
-        : undefined),
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw errorFromResponse(res.status, res.statusText, errText);
+type RetriableAxiosConfig = AxiosRequestConfig & {
+  _retry?: boolean;
+  skipAuthRefresh?: boolean;
+};
+
+export const http = axios.create({
+  baseURL: API_BASE,
+  withCredentials: true,
+});
+
+function isAuthEndpoint(url = ""): boolean {
+  return /\/auth\/(login|register|refresh|logout|me)$/.test(url.split("?")[0]);
+}
+
+function redirectToLogin() {
+  if (typeof window === "undefined") return;
+  const { pathname, search } = window.location;
+  if (pathname === "/login" || pathname === "/register") return;
+  const next = encodeURIComponent(`${pathname}${search}`);
+  window.location.assign(`/login?next=${next}`);
+}
+
+let refreshPromise: Promise<AuthResponse> | null = null;
+
+async function refreshAccessToken(): Promise<AuthResponse> {
+  if (!refreshPromise) {
+    refreshPromise = http
+      .post<AuthResponse>("/auth/refresh", undefined, { skipAuthRefresh: true } as RetriableAxiosConfig)
+      .then((res) => {
+        persistAuth(res.data.access_token, res.data.user);
+        emitAuthChanged(res.data.user);
+        return res.data;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
-  if (res.status === 204) return undefined as T;
-  return res.json();
+  return refreshPromise;
+}
+
+http.interceptors.request.use((config) => {
+  const token = getStoredAccessToken();
+  if (token) {
+    config.headers = config.headers ?? {};
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+http.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError) => {
+    const original = error.config as RetriableAxiosConfig | undefined;
+    if (
+      typeof window === "undefined" ||
+      !original ||
+      original.skipAuthRefresh ||
+      original._retry ||
+      error.response?.status !== 401 ||
+      isAuthEndpoint(original.url)
+    ) {
+      return Promise.reject(error);
+    }
+
+    original._retry = true;
+    try {
+      const refreshed = await refreshAccessToken();
+      original.headers = original.headers ?? {};
+      original.headers.Authorization = `Bearer ${refreshed.access_token}`;
+      return http(original);
+    } catch (refreshError) {
+      clearStoredAuth();
+      emitAuthChanged(null);
+      redirectToLogin();
+      return Promise.reject(refreshError);
+    }
+  }
+);
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  try {
+    const res = await http.request<T>({
+      url: path,
+      method: options.method || "GET",
+      data: options.body,
+      signal:
+        options.signal ??
+        (typeof AbortSignal.timeout === "function" && isLongRunningPath(path)
+          ? AbortSignal.timeout(LONG_RUNNING_MS)
+          : undefined),
+      timeout: isLongRunningPath(path) ? LONG_RUNNING_MS : 0,
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.headers as RawAxiosRequestHeaders | undefined),
+      },
+    });
+    return res.data;
+  } catch (e) {
+    if (axios.isAxiosError(e) && e.response) {
+      throw errorFromPayload(e.response.status, e.response.statusText, e.response.data);
+    }
+    throw e;
+  }
 }
 
 function parseContentDispositionFilename(header: string | null): string | null {
@@ -86,14 +183,18 @@ export async function apiDownload(
   path: string,
   fallbackFilename = "export.txt"
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}${path}`, { method: "GET" });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw errorFromResponse(res.status, res.statusText, errText);
+  let res;
+  try {
+    res = await http.get<Blob>(path, { responseType: "blob", timeout: isLongRunningPath(path) ? LONG_RUNNING_MS : 0 });
+  } catch (e) {
+    if (axios.isAxiosError(e) && e.response) {
+      throw errorFromPayload(e.response.status, e.response.statusText, e.response.data);
+    }
+    throw e;
   }
-  const blob = await res.blob();
+  const blob = res.data;
   const filename =
-    parseContentDispositionFilename(res.headers.get("Content-Disposition")) || fallbackFilename;
+    parseContentDispositionFilename(String(res.headers["content-disposition"] || "")) || fallbackFilename;
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -165,16 +266,28 @@ function streamChapterPost(
 
   void (async () => {
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-        body: JSON.stringify({ ...body, stream: true }),
-        signal: controller.signal,
-        cache: "no-store",
-      });
+      let res: Response | null = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const token = getStoredAccessToken();
+        res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ ...body, stream: true }),
+          signal: controller.signal,
+          cache: "no-store",
+          credentials: "include",
+        });
+        if (res.status !== 401 || attempt === 1) break;
+        await refreshAccessToken();
+      }
+      if (!res) return;
       if (!res.ok || !res.body) {
         const errText = await res.text();
-        onError(errorFromResponse(res.status, res.statusText, errText).message);
+        onError(errorFromPayload(res.status, res.statusText, errText).message);
         return;
       }
       const reader = res.body.getReader();

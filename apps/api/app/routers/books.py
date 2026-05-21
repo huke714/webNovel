@@ -101,7 +101,10 @@ async def create_book(
 
 @router.get("", response_model=list[BookOut])
 async def list_books(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Book).where(Book.user_id == user.id).order_by(Book.created_at.desc()))
+    query = select(Book).order_by(Book.created_at.desc())
+    if user.role != "admin":
+        query = query.where(Book.user_id == user.id)
+    result = await db.execute(query)
     return [_book_out(b) for b in result.scalars().all()]
 
 
@@ -522,7 +525,12 @@ async def get_world(book_id: uuid.UUID, user: User = Depends(get_current_user), 
 
 
 async def _get_book(db: AsyncSession, book_id: uuid.UUID, user_id: uuid.UUID) -> Book:
-    result = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user_id))
+    role_result = await db.execute(select(User.role).where(User.id == user_id))
+    is_admin = role_result.scalar_one_or_none() == "admin"
+    query = select(Book).where(Book.id == book_id)
+    if not is_admin:
+        query = query.where(Book.user_id == user_id)
+    result = await db.execute(query)
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(404, "Book not found")

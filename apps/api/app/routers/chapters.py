@@ -757,15 +757,21 @@ async def analytics(
 
 
 async def _assert_book(db: AsyncSession, book_id: uuid.UUID, user_id: uuid.UUID) -> None:
-    result = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user_id))
+    role_result = await db.execute(select(User.role).where(User.id == user_id))
+    query = select(Book).where(Book.id == book_id)
+    if role_result.scalar_one_or_none() != "admin":
+        query = query.where(Book.user_id == user_id)
+    result = await db.execute(query)
     if not result.scalar_one_or_none():
         raise HTTPException(404, "Book not found")
 
 
 async def _get_chapter_owned(db: AsyncSession, chapter_id: uuid.UUID, user_id: uuid.UUID) -> Chapter:
-    result = await db.execute(
-        select(Chapter).join(Book).where(Chapter.id == chapter_id, Book.user_id == user_id)
-    )
+    role_result = await db.execute(select(User.role).where(User.id == user_id))
+    query = select(Chapter).join(Book).where(Chapter.id == chapter_id)
+    if role_result.scalar_one_or_none() != "admin":
+        query = query.where(Book.user_id == user_id)
+    result = await db.execute(query)
     ch = result.scalar_one_or_none()
     if not ch:
         raise HTTPException(404, "Chapter not found")

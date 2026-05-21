@@ -53,9 +53,9 @@ Write-Host ""
 Write-Host "webNovel restart" -ForegroundColor Yellow
 Write-Host "Root: $Root"
 
-Write-Step "Stop services on 8000 / 3000"
-Stop-ListenPort 8000
-Stop-ListenPort 3000
+Write-Step "Stop services on 4441 / 4440"
+Stop-ListenPort 4441
+Stop-ListenPort 4440
 Stop-CeleryWorkers
 Start-Sleep -Seconds 2
 
@@ -103,8 +103,8 @@ Start-Process powershell.exe -ArgumentList ($psArgs + $webScript) -WorkingDirect
 
 Write-Host ""
 Write-Host "Started. Check 3 PowerShell windows:" -ForegroundColor Green
-Write-Host "  Web   http://localhost:3000"
-Write-Host "  API   http://localhost:8000/docs"
+Write-Host "  Web   http://localhost:4440"
+Write-Host "  API   http://localhost:4441/docs"
 if (-not $SkipWorker) {
     Write-Host "  Worker (Celery)"
 }

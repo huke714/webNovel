@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { AppTopBar } from "@/components/AppTopBar";
+import { RequireAuth } from "@/components/RequireAuth";
+import { useAuth } from "@/components/AuthProvider";
 
 type Example = {
   id: string;
@@ -12,6 +14,7 @@ type Example = {
 };
 
 export default function TrainingAdminPage() {
+  const { user } = useAuth();
   const [examples, setExamples] = useState<Example[]>([]);
   const [content, setContent] = useState("");
   const [annotation, setAnnotation] = useState("");
@@ -19,8 +22,10 @@ export default function TrainingAdminPage() {
   const load = () => api.get<Example[]>("/admin/examples").then(setExamples);
 
   useEffect(() => {
-    load();
-  }, []);
+    if (user) {
+      load();
+    }
+  }, [user]);
 
   const addExample = async () => {
     await api.post("/admin/examples", {
@@ -44,8 +49,9 @@ export default function TrainingAdminPage() {
   };
 
   return (
-    <div className="app-page" style={{ maxWidth: 900 }}>
-      <AppTopBar backHref="/dashboard" backLabel="← 书架" title="训练师后台" />
+    <RequireAuth roles={["trainer", "admin"]} permissions={["training:manage"]}>
+      <div className="app-page" style={{ maxWidth: 900 }}>
+        <AppTopBar backHref="/dashboard" backLabel="← 书架" title="训练师后台" />
 
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>添加示例片段</h2>
@@ -81,6 +87,7 @@ export default function TrainingAdminPage() {
           </li>
         ))}
       </ul>
-    </div>
+      </div>
+    </RequireAuth>
   );
 }

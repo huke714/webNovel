@@ -26,11 +26,11 @@
 
 | 入口 | 地址 |
 | --- | --- |
-| 前端首页 | http://localhost:3000 |
-| 书架 | http://localhost:3000/dashboard |
-| AI 接入设置 | http://localhost:3000/settings/ai |
-| API 文档 | http://localhost:8000/docs |
-| API 健康检查 | http://localhost:8000/health |
+| 前端首页 | http://localhost:4440 |
+| 书架 | http://localhost:4440/dashboard |
+| AI 接入设置 | http://localhost:4440/settings/ai |
+| API 文档 | http://localhost:4441/docs |
+| API 健康检查 | http://localhost:4441/health |
 
 完整本地配置、环境变量和排错说明见 [docs/配置指南.md](docs/配置指南.md)。
 

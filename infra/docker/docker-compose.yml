@@ -40,7 +40,7 @@ services:
       context: ../..
       dockerfile: infra/docker/Dockerfile.api
     ports:
-      - "8000:8000"
+      - "4441:4441"
     env_file:
       - ../../.env
     environment:
@@ -79,9 +79,10 @@ services:
       context: ../..
       dockerfile: infra/docker/Dockerfile.web
     ports:
-      - "3000:3000"
+      - "4440:4440"
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      INTERNAL_API_URL: http://api:4441
+      NEXT_PUBLIC_API_URL: http://localhost:4441
     depends_on:
       - api
 

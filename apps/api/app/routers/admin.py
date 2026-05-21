@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_trainer
+from app.auth import require_trainer
 from app.database import get_db
 from app.models import ExampleFragment, ModelVersion, TrainingDataset, User
 from app.services.training import TrainingService
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 @router.post("/examples", response_model=ExampleFragmentOut)
 async def create_example(
     body: ExampleFragmentCreate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_trainer),
     db: AsyncSession = Depends(get_db),
 ):
     svc = TrainingService(db)
@@ -32,7 +32,7 @@ async def create_example(
 
 
 @router.get("/examples", response_model=list[ExampleFragmentOut])
-async def list_examples(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def list_examples(db: AsyncSession = Depends(get_db), user: User = Depends(require_trainer)):
     result = await db.execute(select(ExampleFragment).order_by(ExampleFragment.created_at.desc()).limit(100))
     return [_frag_out(f) for f in result.scalars().all()]
 
@@ -80,7 +80,7 @@ async def train_model(
 
 
 @router.get("/models/versions", response_model=list[ModelVersionOut])
-async def list_model_versions(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def list_model_versions(db: AsyncSession = Depends(get_db), user: User = Depends(require_trainer)):
     result = await db.execute(select(ModelVersion).order_by(ModelVersion.created_at.desc()))
     return [
         ModelVersionOut(

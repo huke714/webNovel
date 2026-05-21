@@ -57,6 +57,27 @@ type ContextPanel = "recap" | "foreshadow" | null;
 
 type GenerateResult = Partial<ChapterGenerateResult>;
 
+function isHanCodePoint(codePoint: number) {
+  return (
+    (codePoint >= 0x3400 && codePoint <= 0x4dbf) ||
+    (codePoint >= 0x4e00 && codePoint <= 0x9fff) ||
+    (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+    (codePoint >= 0x20000 && codePoint <= 0x2fa1f) ||
+    (codePoint >= 0x30000 && codePoint <= 0x323af)
+  );
+}
+
+function countHanCharacters(text: string) {
+  let count = 0;
+  for (const char of text) {
+    const codePoint = char.codePointAt(0);
+    if (codePoint && isHanCodePoint(codePoint)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 type Props = {
   chapter: Chapter;
   chapters: Chapter[];
@@ -885,6 +906,7 @@ export function ChapterEditor({
     hook?: string;
   };
   const editorText = editor?.getText() || chapter.content || "";
+  const chapterHanCharCount = countHanCharacters(editorText);
   const contentStale =
     Boolean(lastDiagnosedContentRef.current) &&
     lastDiagnosedContentRef.current !== editorText.trim();
@@ -1225,6 +1247,9 @@ export function ChapterEditor({
               className={`card prose-editor chapter-editor-surface${generating ? " prose-editor--streaming" : ""}`}
             >
               <EditorContent editor={editor} />
+              <div className="chapter-editor-word-count">
+                本章 {chapterHanCharCount.toLocaleString("zh-CN")} 汉字
+              </div>
             </div>
         {polishDiff && (
           <div className="card" style={{ marginTop: "1rem" }}>

@@ -1,6 +1,10 @@
+"use client";
+
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { SiteBrand } from "@/components/SiteBrand";
+import { roleLabel } from "@/lib/auth";
+import { useAuth } from "@/components/AuthProvider";
 
 type Props = {
   title?: ReactNode;
@@ -21,6 +25,8 @@ export function AppTopBar({
   sticky = false,
   className = "",
 }: Props) {
+  const { user, logout } = useAuth();
+
   return (
     <header className={`app-topbar${sticky ? " app-topbar--sticky" : ""} ${className}`.trim()}>
       <div className="app-topbar-start">
@@ -33,7 +39,25 @@ export function AppTopBar({
         {title ? <h1 className="app-topbar-title">{title}</h1> : null}
       </div>
       {children ? <div className="app-topbar-center">{children}</div> : null}
-      {actions ? <div className="app-topbar-actions">{actions}</div> : null}
+      {actions || user ? (
+        <div className="app-topbar-actions">
+          {actions}
+          {user ? (
+            <div className="app-user-menu" title={user.email}>
+              <span className="app-user-avatar" aria-hidden>
+                {(user.display_name || user.email).slice(0, 1).toUpperCase()}
+              </span>
+              <span className="app-user-meta">
+                <span className="app-user-name">{user.display_name || user.email}</span>
+                <span className="app-user-role">{roleLabel(user.role)}</span>
+              </span>
+              <button className="btn btn-ghost app-user-logout" type="button" onClick={() => void logout()}>
+                退出
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </header>
   );
 }

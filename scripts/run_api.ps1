@@ -14,7 +14,7 @@ if (Test-Path $envFile) {
         }
     }
 }
-$apiPort = 8000
+$apiPort = 4441
 Get-NetTCPConnection -LocalPort $apiPort -State Listen -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty OwningProcess -Unique |
     ForEach-Object {

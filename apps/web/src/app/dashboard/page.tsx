@@ -9,8 +9,11 @@ import { GenrePicker } from "@/components/GenrePicker";
 import { TitlePicker } from "@/components/TitlePicker";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
 import { AppTopBar } from "@/components/AppTopBar";
+import { RequireAuth } from "@/components/RequireAuth";
+import { useAuth } from "@/components/AuthProvider";
 
 export default function DashboardPage() {
+  const { user } = useAuth();
   const [books, setBooks] = useState<Book[]>([]);
   const [title, setTitle] = useState("");
   const [logline, setLogline] = useState("");
@@ -21,8 +24,10 @@ export default function DashboardPage() {
   const load = () => api.get<Book[]>("/books").then(setBooks).finally(() => setLoading(false));
 
   useEffect(() => {
-    load();
-  }, []);
+    if (user) {
+      load();
+    }
+  }, [user]);
 
   const createBook = () => {
     if (!title.trim()) {
@@ -43,7 +48,8 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="app-page">
+    <RequireAuth>
+      <div className="app-page">
       <AppTopBar
         title="我的书籍"
         actions={
@@ -89,6 +95,7 @@ export default function DashboardPage() {
           ))}
         </ul>
       )}
-    </div>
+      </div>
+    </RequireAuth>
   );
 }

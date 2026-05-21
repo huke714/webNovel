@@ -25,7 +25,11 @@ router = APIRouter(tags=["character-graph"])
 
 
 async def _get_owned_book(db: AsyncSession, book_id: uuid.UUID, user_id: uuid.UUID) -> Book:
-    result = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user_id))
+    role_result = await db.execute(select(User.role).where(User.id == user_id))
+    query = select(Book).where(Book.id == book_id)
+    if role_result.scalar_one_or_none() != "admin":
+        query = query.where(Book.user_id == user_id)
+    result = await db.execute(query)
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(404, "Book not found")
@@ -38,9 +42,13 @@ async def _get_owned_chapter(
     result = await db.execute(
         select(Chapter, Book)
         .join(Book, Book.id == Chapter.book_id)
-        .where(Chapter.id == chapter_id, Book.user_id == user_id)
+        .where(Chapter.id == chapter_id)
     )
     row = result.one_or_none()
+    if row and row[1].user_id != user_id:
+        role_result = await db.execute(select(User.role).where(User.id == user_id))
+        if role_result.scalar_one_or_none() != "admin":
+            row = None
     if not row:
         raise HTTPException(404, "Chapter not found")
     return row[0], row[1]

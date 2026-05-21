@@ -19,7 +19,10 @@ async def list_characters(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    book_r = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user.id))
+    query = select(Book).where(Book.id == book_id)
+    if user.role != "admin":
+        query = query.where(Book.user_id == user.id)
+    book_r = await db.execute(query)
     if not book_r.scalar_one_or_none():
         raise HTTPException(404, "Book not found")
     result = await db.execute(select(Character).where(Character.book_id == book_id))
@@ -46,7 +49,10 @@ async def bootstrap_characters(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    book_r = await db.execute(select(Book).where(Book.id == book_id, Book.user_id == user.id))
+    query = select(Book).where(Book.id == book_id)
+    if user.role != "admin":
+        query = query.where(Book.user_id == user.id)
+    book_r = await db.execute(query)
     if not book_r.scalar_one_or_none():
         raise HTTPException(404, "Book not found")
     if replace:

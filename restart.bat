@@ -32,8 +32,8 @@ if not "%RC%"=="0" (
     echo Check message above. Try: powershell -File scripts\restart-all.ps1
 ) else (
     echo OK. Service windows should open. This window can close after a key press.
-    echo   Web http://localhost:3000
-    echo   API http://localhost:8000/docs
+    echo   Web http://localhost:4440
+    echo   API http://localhost:4441/docs
 )
 
 :finish

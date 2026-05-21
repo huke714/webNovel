@@ -18,7 +18,14 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 10080
-    cors_origins: str = "http://localhost:3000"
+    jwt_access_expire_minutes: int = 15
+    jwt_refresh_expire_days: int = 30
+    auth_refresh_cookie_name: str = "webnovel_refresh_token"
+    auth_refresh_cookie_secure: bool = False
+    auth_refresh_cookie_samesite: str = "lax"
+    auth_refresh_cookie_path: str = "/"
+    auth_min_password_length: int = 8
+    cors_origins: str = "http://localhost:4440"
     model_config_path: str = "config/models.yaml"
     stream_fallback_enabled: bool = True
 

@@ -15,6 +15,8 @@ import { OutlineCatalogEditor } from "@/components/OutlineCatalogEditor";
 import { OutlinePlanPanel, type OutlinePlan } from "@/components/OutlinePlanPanel";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
 import { CharacterGraphPanel } from "@/components/CharacterGraphPanel";
+import { RequireAuth } from "@/components/RequireAuth";
+import { useAuth } from "@/components/AuthProvider";
 
 type Tab = "ai" | "write" | "outline" | "world" | "characters" | "foreshadowing" | "settings";
 
@@ -38,6 +40,7 @@ const PACE_CATEGORY_LABEL: Record<string, string> = {
 export default function BookWorkspacePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const { user, hasPermission } = useAuth();
   const [book, setBook] = useState<Book | null>(null);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [foreshadowings, setForeshadowings] = useState<Foreshadowing[]>([]);
@@ -83,8 +86,10 @@ export default function BookWorkspacePage() {
   };
 
   useEffect(() => {
-    load();
-  }, [id]);
+    if (user) {
+      load();
+    }
+  }, [id, user]);
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
@@ -218,10 +223,17 @@ export default function BookWorkspacePage() {
     );
   };
 
-  if (!book) return <p style={{ padding: "2rem", color: "var(--muted)" }}>加载中…</p>;
+  if (!book) {
+    return (
+      <RequireAuth>
+        <p style={{ padding: "2rem", color: "var(--muted)" }}>加载中…</p>
+      </RequireAuth>
+    );
+  }
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+    <RequireAuth>
+      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <AppTopBar sticky backHref="/dashboard" backLabel="书架" title={book.title}>
         <nav className="workspace-tabs" aria-label="书籍工作台导航">
           {(["write", "outline", "world", "characters", "foreshadowing", "ai", "settings"] as Tab[]).map((t) => (
@@ -497,7 +509,9 @@ export default function BookWorkspacePage() {
             <p style={{ fontSize: "0.8rem", color: "var(--muted)", margin: 0 }}>
               导出正文与目录请前往「大纲」页。
             </p>
-            <Link href="/admin/training" className="btn btn-ghost">训练师后台</Link>
+            {hasPermission("training:manage") ? (
+              <Link href="/admin/training" className="btn btn-ghost">训练师后台</Link>
+            ) : null}
             <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "0.5rem 0" }} />
             <BusyButton
               className="btn btn-ghost"
@@ -514,7 +528,8 @@ export default function BookWorkspacePage() {
           </div>
         )}
       </main>
-    </div>
+      </div>
+    </RequireAuth>
   );
 }
 

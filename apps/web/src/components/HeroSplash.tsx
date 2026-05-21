@@ -2,6 +2,7 @@
 
 import type { CSSProperties } from "react";
 import Link from "next/link";
+import { useAuth } from "@/components/AuthProvider";
 
 const THEME_CHARS = ["读", "不", "如", "写"];
 
@@ -89,6 +90,7 @@ type Props = {
 
 export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界线…" }: Props) {
   const isLanding = mode === "landing";
+  const { user } = useAuth();
 
   return (
     <div
@@ -171,15 +173,15 @@ export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界
               <span className="hero-splash-sub-accent">在无限可能里，编织属于你的故事线</span>
             </p>
             <div className="hero-splash-actions">
-              <Link href="/dashboard" className="btn btn-primary hero-splash-cta hero-splash-cta--primary">
+              <Link href={user ? "/dashboard" : "/login"} className="btn btn-primary hero-splash-cta hero-splash-cta--primary">
                 <span className="hero-splash-cta-shine" aria-hidden />
-                进入工作台
+                {user ? "进入工作台" : "登录开始写作"}
                 <span className="hero-splash-cta-arrow" aria-hidden>
                   →
                 </span>
               </Link>
-              <Link href="/settings/ai" className="btn btn-ghost hero-splash-cta">
-                配置 AI 模型
+              <Link href={user ? "/settings/ai" : "/register"} className="btn btn-ghost hero-splash-cta">
+                {user ? "配置 AI 模型" : "注册账号"}
               </Link>
             </div>
             <section className="hero-splash-features" aria-label="核心能力">
