@@ -168,10 +168,14 @@ GENRE_RULES: list[tuple[tuple[str, ...], dict[str, Any]]] = [
 
 
 def build_default_novel_config(book: Book) -> NovelConfig:
-    genre_blob = f"{book.genre or ''} {book.logline or ''} {book.title or ''}"
+    genre_blob = (
+        f"{getattr(book, 'genre', '') or ''} "
+        f"{getattr(book, 'logline', '') or ''} "
+        f"{getattr(book, 'title', '') or ''}"
+    )
     platform_patch = PLATFORM_RULES["番茄"]
     data: dict[str, Any] = {
-        "novel_type": book.genre or "网文",
+        "novel_type": getattr(book, "genre", "") or "网文",
         "platform": "番茄",
         "pace": platform_patch["pace"],
         "style": "爽文",

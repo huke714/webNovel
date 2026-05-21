@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +43,7 @@ class GenerationPromptBundle:
     characters: list[Character]
     system: str
     critical: dict
+    narrative_context: dict[str, Any]
 
 
 @dataclass(slots=True)
@@ -50,6 +52,7 @@ class RegeneratePromptBundle:
     book_id: uuid.UUID
     prompt: str
     characters: list[Character]
+    narrative_context: dict[str, Any]
 
 
 async def load_characters(db: AsyncSession, book_id: uuid.UUID) -> list[Character]:
@@ -62,6 +65,7 @@ async def build_generation_prompt(
     memory: MemoryService,
     chapter_id: uuid.UUID,
     req: ChapterGenerateRequest,
+    narrative_context: dict[str, Any] | None = None,
 ) -> GenerationPromptBundle:
     result = await db.execute(select(Chapter).where(Chapter.id == chapter_id))
     chapter = result.scalar_one()
@@ -76,6 +80,7 @@ async def build_generation_prompt(
     novel_config = get_novel_config(book)
     chapter_card = build_chapter_card(book, chapter, outline, config=novel_config)
     rule_prompt_block = format_rule_prompt_block(novel_config, chapter_card)
+    narrative = narrative_context or {}
 
     if req.mode == "slow_paced":
         slow_ctx = await build_slow_chapter_context(
@@ -95,6 +100,7 @@ async def build_generation_prompt(
             **slow_ctx,
             word_count_min=req.word_count_min,
             word_count_max=req.word_count_max,
+            narrative_context=narrative,
         )
         system = CHAPTER_SLOW_SYSTEM
     else:
@@ -126,6 +132,7 @@ async def build_generation_prompt(
             },
             rule_prompt_block=rule_prompt_block,
             chapter_card=chapter_card.model_dump(),
+            narrative_context=narrative,
             word_count_min=req.word_count_min,
             word_count_max=req.word_count_max,
             temp_guidance=req.temp_guidance,
@@ -139,6 +146,7 @@ async def build_generation_prompt(
         characters=list(characters),
         system=system,
         critical=critical,
+        narrative_context=narrative,
     )
 
 
@@ -147,6 +155,7 @@ async def build_regenerate_prompt(
     memory: MemoryService,
     chapter_id: uuid.UUID,
     req: ChapterRegenerateRequest,
+    narrative_context: dict[str, Any] | None = None,
 ) -> RegeneratePromptBundle:
     result = await db.execute(select(Chapter).where(Chapter.id == chapter_id))
     chapter = result.scalar_one()
@@ -197,6 +206,7 @@ async def build_regenerate_prompt(
         },
         rule_prompt_block=rule_prompt_block,
         chapter_card=chapter_card.model_dump(),
+        narrative_context=narrative_context or {},
         word_count_min=req.word_count_min,
         word_count_max=req.word_count_max,
         temp_guidance=(req.temp_guidance or "").strip(),
@@ -206,4 +216,5 @@ async def build_regenerate_prompt(
         book_id=chapter.book_id,
         prompt=prompt,
         characters=list(characters),
+        narrative_context=narrative_context or {},
     )

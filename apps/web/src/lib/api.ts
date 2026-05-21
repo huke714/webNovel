@@ -14,6 +14,25 @@ const API_BASE =
     ? process.env.NEXT_PUBLIC_API_URL || "/api"
     : process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4441";
 
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+  type = "";
+  issues: unknown[] = [];
+
+  constructor(message: string, status: number, detail: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+    if (detail && typeof detail === "object") {
+      const data = detail as { type?: string; issues?: unknown[] };
+      this.type = data.type || "";
+      this.issues = Array.isArray(data.issues) ? data.issues : [];
+    }
+  }
+}
+
 function errorFromPayload(status: number, statusText: string, payload: unknown): Error {
   if (typeof payload === "string") {
     const text = payload.trim();
@@ -27,10 +46,13 @@ function errorFromPayload(status: number, statusText: string, payload: unknown):
     if (text) return new Error(text);
   }
   if (payload && typeof payload === "object") {
-    const body = payload as { detail?: string | { msg: string }[] };
+    const body = payload as { detail?: string | { msg: string }[] | { message?: string; type?: string; issues?: unknown[] } };
     if (typeof body.detail === "string") return new Error(body.detail);
     if (Array.isArray(body.detail)) {
       return new Error(body.detail.map((d) => d.msg).join("; "));
+    }
+    if (body.detail && typeof body.detail === "object") {
+      return new ApiError(body.detail.message || statusText || `请求失败 (${status})`, status, body.detail);
     }
   }
   return new Error(statusText || `请求失败 (${status})`);
@@ -54,6 +76,11 @@ function isLongRunningPath(path: string): boolean {
     path.includes("/outline/plan") ||
     path.includes("/outline/sync-from-content") ||
     path.includes("/narrative-logic/") ||
+    path.includes("/narrative-state") ||
+    path.includes("/scene-plan") ||
+    path.includes("/beat-plan") ||
+    path.includes("/consistency-gate") ||
+    path.includes("/state-mutation") ||
     path.includes("/peer-review") ||
     path.includes("/character-graph")
   );

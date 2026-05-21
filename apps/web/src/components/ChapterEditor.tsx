@@ -7,6 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Chapter,
   ChapterGenerateResult,
+  BeatPlan,
+  ConsistencyGateReport,
   DiagnosisIssue,
   DiagnosisMetrics,
   DiagnosisFixPreviewOut,
@@ -16,6 +18,7 @@ import type {
   CreatorInterpretationOut,
   PeerReviewReport,
   QualityReport,
+  ScenePlan,
 } from "@webnovel/shared";
 import { ChapterDiagnosisPanel } from "@/components/ChapterDiagnosisPanel";
 import { PeerReviewPanel } from "@/components/PeerReviewPanel";
@@ -127,6 +130,8 @@ export function ChapterEditor({
   const [fixPreviewIssueId, setFixPreviewIssueId] = useState<string | null>(null);
   const [polishBusyLevel, setPolishBusyLevel] = useState<string | null>(null);
   const [diagnosisAction, setDiagnosisAction] = useState<"save" | "save_ref" | "run" | "fix" | null>(null);
+  const [nseRecoveryMessage, setNseRecoveryMessage] = useState("");
+  const [nseRecoveryBusy, setNseRecoveryBusy] = useState<"scene" | "beat" | "gate" | null>(null);
   const lastDiagnosedContentRef = useRef("");
   const [qualityBusy, setQualityBusy] = useState(false);
   const [outlineSyncBusy, setOutlineSyncBusy] = useState(false);
@@ -534,6 +539,39 @@ export function ChapterEditor({
     word_count_max: 2000,
   });
 
+  const noteNseGateError = (message: string) => {
+    if (message.includes("Narrative State Gate") || message.includes("NSE") || message.includes("Gate 阻断")) {
+      setNseRecoveryMessage(message);
+    }
+  };
+
+  const recoverNsePlan = async (step: "scene" | "beat" | "gate") => {
+    const targetId = chapterRef.current.id;
+    setNseRecoveryBusy(step);
+    try {
+      if (step === "scene") {
+        await api.post<ScenePlan>(`/chapters/${targetId}/scene-plan/rebuild`);
+        feedback.setStatus({ phase: "success", message: "Scene 已重规划，请继续重规划 Beat 或运行 Gate" });
+      } else if (step === "beat") {
+        await api.post<BeatPlan>(`/chapters/${targetId}/beat-plan/rebuild`);
+        feedback.setStatus({ phase: "success", message: "Beat 已重规划，请运行 Gate 验证" });
+      } else {
+        const report = await api.post<ConsistencyGateReport>(`/chapters/${targetId}/consistency-gate/run`);
+        const issues = Array.isArray(report.report_data.issues) ? report.report_data.issues.length : 0;
+        feedback.setStatus({
+          phase: report.status === "blocking" ? "error" : "success",
+          message: report.status === "blocking" ? `Gate 仍有 ${issues} 个问题` : "Gate 已通过，可以重试生成",
+        });
+        if (report.status !== "blocking") setNseRecoveryMessage("");
+      }
+      onRelatedDataChanged?.();
+    } catch (e) {
+      feedback.setStatus({ phase: "error", message: e instanceof Error ? e.message : "NSE 恢复操作失败" });
+    } finally {
+      setNseRecoveryBusy(null);
+    }
+  };
+
   const generate = () => {
     const targetId = chapterRef.current.id;
     const loading = slowBrake
@@ -643,6 +681,7 @@ export function ChapterEditor({
         return;
       }
       const msg = e instanceof Error ? e.message : "章节生成失败";
+      noteNseGateError(priorError ? `${priorError}；${msg}` : msg);
       feedback.setStatus({
         phase: "error",
         message: priorError ? `${priorError}；${msg}` : msg,
@@ -700,6 +739,7 @@ export function ChapterEditor({
         return;
       }
       const msg = e instanceof Error ? e.message : "章节重新生成失败";
+      noteNseGateError(priorError ? `${priorError}；${msg}` : msg);
       feedback.setStatus({
         phase: "error",
         message: priorError ? `${priorError}；${msg}` : msg,
@@ -960,6 +1000,41 @@ export function ChapterEditor({
   return (
     <div>
       <ActionStatusBar status={feedback.status} onDismiss={feedback.clear} />
+      {nseRecoveryMessage ? (
+        <section className="card" style={{ marginBottom: "0.75rem", borderColor: "var(--danger)" }}>
+          <h3 className="panel-title">Narrative State Gate 阻断</h3>
+          <p className="panel-subtitle">{nseRecoveryMessage}</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+            <BusyButton
+              className="btn btn-ghost"
+              busy={nseRecoveryBusy === "scene"}
+              disabled={!!nseRecoveryBusy}
+              onClick={() => void recoverNsePlan("scene")}
+            >
+              重规划 Scene
+            </BusyButton>
+            <BusyButton
+              className="btn btn-ghost"
+              busy={nseRecoveryBusy === "beat"}
+              disabled={!!nseRecoveryBusy}
+              onClick={() => void recoverNsePlan("beat")}
+            >
+              重规划 Beat
+            </BusyButton>
+            <BusyButton
+              className="btn btn-primary"
+              busy={nseRecoveryBusy === "gate"}
+              disabled={!!nseRecoveryBusy}
+              onClick={() => void recoverNsePlan("gate")}
+            >
+              重新运行 Gate
+            </BusyButton>
+            <button type="button" className="btn btn-ghost" onClick={() => setNseRecoveryMessage("")}>
+              收起
+            </button>
+          </div>
+        </section>
+      ) : null}
       <div className="chapter-workspace">
         <section className="chapter-main">
           <nav className="chapter-context-bar" aria-label="查阅">

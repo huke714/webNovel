@@ -260,6 +260,12 @@ export type ChapterGenerationMeta = {
   reference_outline_synced?: boolean;
   last_regenerate_mode: string;
   last_user_feedback: string;
+  narrative_state_version?: string;
+  narrative_state_mutation?: Record<string, unknown>;
+  narrative_state_mutation_hash?: string;
+  narrative_state_mutation_applied?: boolean;
+  narrative_state_mutation_applied_at?: string | null;
+  narrative_state_post_check?: Record<string, unknown>;
 };
 
 export type ConsistencyIssue = {
@@ -366,6 +372,169 @@ export type Foreshadowing = {
   importance: string;
   planted_chapter_id: string | null;
   resolved_chapter_id: string | null;
+};
+
+export type NarrativeIssue = {
+  severity: string;
+  category: string;
+  message: string;
+  suggestion?: string;
+  source?: string;
+};
+
+export type StoryRuntimeState = {
+  id: string;
+  book_id: string;
+  version: string;
+  state_data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CharacterStateMachine = {
+  id: string;
+  book_id: string;
+  character_id: string;
+  state_data: Record<string, unknown>;
+  transition_rules: Array<Record<string, unknown>>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CharacterRelationshipState = {
+  id: string;
+  book_id: string;
+  source_character_id?: string | null;
+  target_character_id?: string | null;
+  relation_key: string;
+  relation_data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type StoryTimelineSnapshot = {
+  id: string;
+  book_id: string;
+  chapter_id?: string | null;
+  chapter_order: number;
+  timeline_data: Record<string, unknown>;
+  source: string;
+  created_at: string;
+};
+
+export type StoryArcState = {
+  id: string;
+  book_id: string;
+  arc_key: string;
+  arc_name: string;
+  arc_data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ScenePlan = {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  plan_data: Record<string, unknown>;
+  status: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BeatPlan = {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  scene_plan_id?: string | null;
+  plan_data: Record<string, unknown>;
+  status: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ForeshadowGraphSnapshot = {
+  id: string;
+  book_id: string;
+  chapter_id?: string | null;
+  chapter_order: number;
+  graph_data: Record<string, unknown>;
+  source: string;
+  created_at: string;
+};
+
+export type ConsistencyGateReport = {
+  id: string;
+  book_id: string;
+  chapter_id?: string | null;
+  chapter_order: number;
+  report_data: Record<string, unknown>;
+  status: string;
+  source: string;
+  runtime_hash?: string;
+  scene_plan_hash?: string;
+  beat_plan_hash?: string;
+  created_at: string;
+};
+
+export type NarrativeStateEvent = {
+  id: string;
+  book_id: string;
+  chapter_id?: string | null;
+  chapter_order: number;
+  event_type: string;
+  source: string;
+  mutation_hash: string;
+  active: boolean;
+  before_state: Record<string, unknown>;
+  after_state: Record<string, unknown>;
+  diff: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  status: string;
+  error: string;
+  created_at: string;
+};
+
+export type StateMutationLog = {
+  id: string;
+  event_id?: string | null;
+  book_id: string;
+  chapter_id?: string | null;
+  chapter_order: number;
+  mutation_hash: string;
+  active: boolean;
+  applied: boolean;
+  before_state: Record<string, unknown>;
+  after_state: Record<string, unknown>;
+  diff: Record<string, unknown>;
+  mutation_data: Record<string, unknown>;
+  status: string;
+  error: string;
+  created_at: string;
+};
+
+export type NarrativeStateOverview = {
+  runtime: StoryRuntimeState;
+  character_machines: CharacterStateMachine[];
+  relationship_states: CharacterRelationshipState[];
+  latest_timeline?: StoryTimelineSnapshot | null;
+  arc_states: StoryArcState[];
+  latest_scene_plan?: ScenePlan | null;
+  latest_beat_plan?: BeatPlan | null;
+  latest_foreshadow_graph?: ForeshadowGraphSnapshot | null;
+  latest_consistency_report?: ConsistencyGateReport | null;
+  recent_events: NarrativeStateEvent[];
+  latest_mutation_log?: StateMutationLog | null;
+};
+
+export type NarrativeRebuildResult = {
+  message: string;
+  runtime: StoryRuntimeState;
+  character_machines: number;
+  relationship_states: number;
+  arc_states: number;
+  timeline_snapshots: number;
+  foreshadow_graph_snapshots: number;
 };
 
 export type QualityReport = {

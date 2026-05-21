@@ -18,6 +18,7 @@ from app.routers import (
     feedback,
     foreshadowing,
     models,
+    narrative_state,
     outlines,
     tools,
     workspace,
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
     app.include_router(tools.router)
     app.include_router(export.router)
     app.include_router(models.router)
+    app.include_router(narrative_state.router)
 
     @app.get("/health")
     async def health():

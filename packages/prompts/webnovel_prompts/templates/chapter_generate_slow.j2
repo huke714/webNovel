@@ -56,6 +56,25 @@
 - 对话占比宜高，用对白交锋代替大段叙述
 - 本章结尾须留**强钩子**（新危机、反转、或即将爆发的对峙），禁止平淡收尾
 
+{% if narrative_context %}
+## Narrative State Engine（必须遵守）
+### Story Runtime State
+{{ narrative_context.runtime_state }}
+
+### Scene Plan（禁止绕过）
+{{ narrative_context.scene_plan }}
+
+### Beat Plan（按节拍形成动作链）
+{{ narrative_context.beat_plan }}
+
+### Consistency Gate
+{{ narrative_context.gate_report }}
+
+### Arc / 伏笔推荐
+{{ narrative_context.arc_recommendations }}
+{{ narrative_context.foreshadow_recommendations }}
+{% endif %}
+
 ## 禁止
 - 连续大段回忆前世（若需回忆，压缩在 3 句内并立刻回到当下行动）
 - 大量环境描写
@@ -90,7 +109,7 @@
   "summary": "本章摘要约150字",
   "new_foreshadowing": [{"desc": "描述", "importance": "medium"}],
   "resolved_foreshadowing_ids": [],
-  "character_state_updates": [{"character_id": "人物名册方括号内UUID", "changes": {}],
+  "character_state_updates": [{"character_id": "人物名册方括号内UUID", "changes": {}}],
   "emotion_curve_actual": ["节点1", "节点2"]
 }
 {% endraw %}

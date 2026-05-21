@@ -110,7 +110,11 @@ def list_pack_ids() -> tuple[str, ...]:
 
 
 def resolve_pack_id_for_book(book: Book) -> str:
-    blob = f"{book.genre or ''} {book.logline or ''} {book.title or ''}".lower()
+    blob = (
+        f"{getattr(book, 'genre', '') or ''} "
+        f"{getattr(book, 'logline', '') or ''} "
+        f"{getattr(book, 'title', '') or ''}"
+    ).lower()
     best_id = "base_webnovel"
     best_score = 0
     for pack_id in list_pack_ids():
@@ -136,7 +140,7 @@ def apply_pack_config_patch(data: dict[str, Any], book: Book) -> dict[str, Any]:
     if pack.rhythm_rules:
         existing = list(merged.get("rhythm_rules") or [])
         merged["rhythm_rules"] = list(dict.fromkeys(existing + pack.rhythm_rules))
-    merged["novel_type"] = merged.get("novel_type") or book.genre or "网文"
+    merged["novel_type"] = merged.get("novel_type") or getattr(book, "genre", "") or "网文"
     merged["_diagnosis_pack_id"] = pack.id
     merged["_diagnosis_pack_label"] = pack.label
     return merged

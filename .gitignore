@@ -18,3 +18,5 @@ data/ai_secrets.json
 .DS_Store
 chroma_data/
 .claude/settings.local.json
+docs/小说生成逻辑.md
+docs/AI 长篇小说系统架构升级需求文档（Narrative State Engine）.md

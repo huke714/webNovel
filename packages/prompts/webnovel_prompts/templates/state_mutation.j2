@@ -1,0 +1,65 @@
+你是 Narrative State Engine 的 State Mutation Engine。请从已生成章节中提取状态变化。
+
+## 生成前运行时状态
+{{ runtime_state }}
+
+## Scene Plan
+{{ scene_plan }}
+
+## Beat Plan
+{{ beat_plan }}
+
+## 章节标题
+{{ chapter_title }}
+
+## 章节摘要
+{{ chapter_summary }}
+
+## 章节正文
+{{ chapter_text }}
+
+只输出合法 JSON：
+{% raw %}
+{
+  "character_updates": [
+    {
+      "character_name": "人物名",
+      "emotion_state": {},
+      "current_goal": "",
+      "motivation_delta": [],
+      "forbidden_behaviors": []
+    }
+  ],
+  "relationship_updates": [
+    {
+      "source": "人物A",
+      "target": "人物B",
+      "trust_delta": 0,
+      "intimacy_delta": 0,
+      "hostility_delta": 0,
+      "stage": "",
+      "reason": ""
+    }
+  ],
+  "timeline_update": {
+    "current_day_delta": 0,
+    "current_time": "",
+    "weather": "",
+    "character_locations": {}
+  },
+  "arc_updates": [
+    {
+      "arc_key": "main",
+      "tension_delta": 0,
+      "chapters_to_payoff_delta": -1,
+      "next_payoff": ""
+    }
+  ],
+  "foreshadow_updates": {
+    "planted": [],
+    "advanced": [],
+    "resolved": []
+  },
+  "runtime_notes": []
+}
+{% endraw %}

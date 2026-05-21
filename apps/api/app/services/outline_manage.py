@@ -10,16 +10,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     Book,
     BookMember,
+    BeatPlan,
     Chapter,
     ChapterSummary,
     Character,
+    CharacterRelationshipState,
     CharacterState,
+    CharacterStateMachine,
+    ConsistencyReport,
     ExampleFragment,
     FeedbackAnnotation,
+    ForeshadowGraphSnapshot,
     Foreshadowing,
     GenerationRun,
     ModelVersion,
+    NarrativeStateEvent,
+    ScenePlan,
     StyleProfile,
+    StateMutationLog,
+    StoryArcState,
+    StoryRuntimeState,
+    StoryTimelineSnapshot,
     Volume,
     WorldSetting,
 )
@@ -52,6 +63,13 @@ async def _delete_chapters_and_related(db: AsyncSession, chapter_ids: list[uuid.
         return
     ids = chapter_ids
     await _detach_chapter_references(db, ids)
+    await db.execute(delete(StateMutationLog).where(StateMutationLog.chapter_id.in_(ids)))
+    await db.execute(delete(NarrativeStateEvent).where(NarrativeStateEvent.chapter_id.in_(ids)))
+    await db.execute(delete(BeatPlan).where(BeatPlan.chapter_id.in_(ids)))
+    await db.execute(delete(ScenePlan).where(ScenePlan.chapter_id.in_(ids)))
+    await db.execute(delete(ConsistencyReport).where(ConsistencyReport.chapter_id.in_(ids)))
+    await db.execute(delete(ForeshadowGraphSnapshot).where(ForeshadowGraphSnapshot.chapter_id.in_(ids)))
+    await db.execute(delete(StoryTimelineSnapshot).where(StoryTimelineSnapshot.chapter_id.in_(ids)))
     await db.execute(delete(CharacterState).where(CharacterState.chapter_id.in_(ids)))
     await db.execute(delete(GenerationRun).where(GenerationRun.chapter_id.in_(ids)))
     await db.execute(delete(FeedbackAnnotation).where(FeedbackAnnotation.chapter_id.in_(ids)))
@@ -117,6 +135,7 @@ async def clear_outline(db: AsyncSession, book_id: uuid.UUID) -> int:
     ids = [row[0] for row in count_r.all()]
     count = len(ids)
     await _delete_chapters_and_related(db, ids)
+    await _delete_book_nse_state(db, book_id)
     await db.execute(delete(Volume).where(Volume.book_id == book_id))
     await db.flush()
     return count
@@ -139,6 +158,17 @@ async def purge_book_for_delete(db: AsyncSession, book_id: uuid.UUID) -> None:
     )
     await db.execute(delete(CharacterState).where(CharacterState.character_id.in_(character_ids_subq)))
     await db.execute(delete(CharacterState).where(CharacterState.chapter_id.in_(chapter_ids_subq)))
+    await db.execute(delete(StateMutationLog).where(StateMutationLog.book_id == book_id))
+    await db.execute(delete(NarrativeStateEvent).where(NarrativeStateEvent.book_id == book_id))
+    await db.execute(delete(BeatPlan).where(BeatPlan.book_id == book_id))
+    await db.execute(delete(ScenePlan).where(ScenePlan.book_id == book_id))
+    await db.execute(delete(ConsistencyReport).where(ConsistencyReport.book_id == book_id))
+    await db.execute(delete(ForeshadowGraphSnapshot).where(ForeshadowGraphSnapshot.book_id == book_id))
+    await db.execute(delete(StoryTimelineSnapshot).where(StoryTimelineSnapshot.book_id == book_id))
+    await db.execute(delete(StoryArcState).where(StoryArcState.book_id == book_id))
+    await db.execute(delete(CharacterRelationshipState).where(CharacterRelationshipState.book_id == book_id))
+    await db.execute(delete(CharacterStateMachine).where(CharacterStateMachine.book_id == book_id))
+    await db.execute(delete(StoryRuntimeState).where(StoryRuntimeState.book_id == book_id))
     await db.execute(delete(GenerationRun).where(GenerationRun.chapter_id.in_(chapter_ids_subq)))
     await db.execute(delete(FeedbackAnnotation).where(FeedbackAnnotation.chapter_id.in_(chapter_ids_subq)))
     await db.execute(delete(ChapterSummary).where(ChapterSummary.chapter_id.in_(chapter_ids_subq)))
@@ -157,6 +187,20 @@ async def purge_book_for_delete(db: AsyncSession, book_id: uuid.UUID) -> None:
     )
     await db.execute(update(Book).where(Book.id == book_id).values(model_version_id=None))
     await db.flush()
+
+
+async def _delete_book_nse_state(db: AsyncSession, book_id: uuid.UUID) -> None:
+    await db.execute(delete(StateMutationLog).where(StateMutationLog.book_id == book_id))
+    await db.execute(delete(NarrativeStateEvent).where(NarrativeStateEvent.book_id == book_id))
+    await db.execute(delete(BeatPlan).where(BeatPlan.book_id == book_id))
+    await db.execute(delete(ScenePlan).where(ScenePlan.book_id == book_id))
+    await db.execute(delete(ConsistencyReport).where(ConsistencyReport.book_id == book_id))
+    await db.execute(delete(ForeshadowGraphSnapshot).where(ForeshadowGraphSnapshot.book_id == book_id))
+    await db.execute(delete(StoryTimelineSnapshot).where(StoryTimelineSnapshot.book_id == book_id))
+    await db.execute(delete(StoryArcState).where(StoryArcState.book_id == book_id))
+    await db.execute(delete(CharacterRelationshipState).where(CharacterRelationshipState.book_id == book_id))
+    await db.execute(delete(CharacterStateMachine).where(CharacterStateMachine.book_id == book_id))
+    await db.execute(delete(StoryRuntimeState).where(StoryRuntimeState.book_id == book_id))
 
 
 async def create_starter_chapter(db: AsyncSession, book_id: uuid.UUID) -> Chapter:

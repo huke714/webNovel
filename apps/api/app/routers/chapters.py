@@ -29,6 +29,7 @@ from app.services.chapter_title import generate_chapter_title_from_content
 from app.services.chapter_stage_context import _title_style_hint
 from app.services.book_export import html_to_plain
 from app.services.generation import GenerationService
+from app.services.generation import NarrativeGateBlockedError
 from app.config import get_settings
 from app.services.router_factory import get_model_router
 from app.services.memory import MemoryService
@@ -587,6 +588,11 @@ async def generate_chapter(
         return await svc.generate(chapter_id, body)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except NarrativeGateBlockedError as e:
+        raise HTTPException(
+            status_code=409,
+            detail={"type": "narrative_gate_blocked", "message": str(e), "issues": e.issues},
+        ) from e
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
     except ValidationError as e:
@@ -660,6 +666,11 @@ async def regenerate_chapter(
         return await svc.regenerate(chapter_id, body)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except NarrativeGateBlockedError as e:
+        raise HTTPException(
+            status_code=409,
+            detail={"type": "narrative_gate_blocked", "message": str(e), "issues": e.issues},
+        ) from e
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
     except ValidationError as e:

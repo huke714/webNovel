@@ -12,6 +12,7 @@ from app.services.chapter_outline_sync import sync_chapter_outline_from_content
 from app.services.chapter_stage_context import build_slow_chapter_context
 from app.services.chapter_title import generate_chapter_title_from_content
 from app.services.chapter_diagnosis import ChapterDiagnosisService
+from app.services.character_graph import CharacterGraphService
 from app.services.chapter_diagnosis.issue_utils import (
     compute_health_score,
     diagnosis_to_consistency,
@@ -19,6 +20,7 @@ from app.services.chapter_diagnosis.issue_utils import (
 )
 from app.services.generation_state import merge_generation_meta
 from app.services.memory import MemoryService
+from app.services.narrative_state import PostGenerationConsistencyCheck, StateMutationEngine
 from webnovel_model_router import ModelRouter
 from webnovel_shared.schemas import ChapterGenerateRequest, ChapterGenerateResult, PaceMetrics
 
@@ -160,3 +162,26 @@ async def apply_generation_result(
                 chapter_id,
                 e,
             )
+        try:
+            book_r = await db.execute(select(Book).where(Book.id == book_id))
+            book = book_r.scalar_one_or_none()
+            if book:
+                await CharacterGraphService(db, router).update_from_chapter(book, chapter)
+        except Exception as e:
+            logger.warning("character graph update after generation failed chapter_id=%s: %s", chapter_id, e)
+        try:
+            post_report = await PostGenerationConsistencyCheck(db).validate(chapter, result)
+            chapter.generation_meta = merge_generation_meta(
+                chapter.generation_meta,
+                narrative_state_post_check=post_report.report_data,
+            )
+            if post_report.status == "blocking":
+                messages = [
+                    str(i.get("message") or i.get("category") or "")
+                    for i in (post_report.report_data or {}).get("issues", [])
+                    if i.get("severity") == "block"
+                ]
+                raise RuntimeError("生成后 NSE 校验阻断状态变更：" + "；".join(messages[:3]))
+            await StateMutationEngine(db, router).mutate_after_generation(chapter, result)
+        except Exception as e:
+            logger.warning("narrative state mutation failed chapter_id=%s: %s", chapter_id, e)

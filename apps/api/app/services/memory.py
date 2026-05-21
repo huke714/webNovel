@@ -89,8 +89,9 @@ class MemoryService:
         for c in characters:
             st = await self.db.execute(
                 select(CharacterState)
+                .join(Chapter, Chapter.id == CharacterState.chapter_id)
                 .where(CharacterState.character_id == c.id)
-                .order_by(CharacterState.id.desc())
+                .order_by(Chapter.order_index.desc(), Chapter.updated_at.desc(), CharacterState.id.desc())
                 .limit(1)
             )
             latest = st.scalar_one_or_none()

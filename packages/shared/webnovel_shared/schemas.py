@@ -336,6 +336,12 @@ class ChapterGenerationMeta(BaseModel):
     reference_outline_synced: bool = False
     last_regenerate_mode: str = ""
     last_user_feedback: str = ""
+    narrative_state_version: str = ""
+    narrative_state_mutation: dict[str, Any] = Field(default_factory=dict)
+    narrative_state_mutation_hash: str = ""
+    narrative_state_mutation_applied: bool = False
+    narrative_state_mutation_applied_at: str | None = None
+    narrative_state_post_check: dict[str, Any] = Field(default_factory=dict)
 
 
 class ChapterOut(BaseModel):
@@ -729,6 +735,192 @@ class ForeshadowingOut(BaseModel):
     resolved_chapter_id: UUID | None
 
     model_config = {"from_attributes": True}
+
+
+# --- Narrative State Engine ---
+class NarrativeIssue(BaseModel):
+    severity: str = "info"  # info | warn | block
+    category: str = ""
+    message: str = ""
+    suggestion: str = ""
+    source: str = "deterministic"
+
+
+class StoryRuntimeStateOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    version: str = "nse-v1"
+    state_data: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CharacterStateMachineOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    character_id: UUID
+    state_data: dict[str, Any] = Field(default_factory=dict)
+    transition_rules: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CharacterRelationshipStateOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    source_character_id: UUID | None = None
+    target_character_id: UUID | None = None
+    relation_key: str
+    relation_data: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class StoryTimelineSnapshotOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID | None = None
+    chapter_order: int = 0
+    timeline_data: dict[str, Any] = Field(default_factory=dict)
+    source: str = "runtime"
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class StoryArcStateOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    arc_key: str
+    arc_name: str = ""
+    arc_data: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ScenePlanOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID
+    plan_data: dict[str, Any] = Field(default_factory=dict)
+    status: str = "planned"
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class BeatPlanOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID
+    scene_plan_id: UUID | None = None
+    plan_data: dict[str, Any] = Field(default_factory=dict)
+    status: str = "planned"
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ForeshadowGraphSnapshotOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID | None = None
+    chapter_order: int = 0
+    graph_data: dict[str, Any] = Field(default_factory=dict)
+    source: str = "runtime"
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ConsistencyGateReportOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID | None = None
+    chapter_order: int = 0
+    report_data: dict[str, Any] = Field(default_factory=dict)
+    status: str = "passed"
+    source: str = "gate"
+    runtime_hash: str = ""
+    scene_plan_hash: str = ""
+    beat_plan_hash: str = ""
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class NarrativeStateEventOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID | None = None
+    chapter_order: int = 0
+    event_type: str = "mutation"
+    source: str = "system"
+    mutation_hash: str = ""
+    active: bool = True
+    before_state: dict[str, Any] = Field(default_factory=dict)
+    after_state: dict[str, Any] = Field(default_factory=dict)
+    diff: dict[str, Any] = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    status: str = "applied"
+    error: str = ""
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class StateMutationLogOut(BaseModel):
+    id: UUID
+    event_id: UUID | None = None
+    book_id: UUID
+    chapter_id: UUID | None = None
+    chapter_order: int = 0
+    mutation_hash: str = ""
+    active: bool = True
+    applied: bool = False
+    before_state: dict[str, Any] = Field(default_factory=dict)
+    after_state: dict[str, Any] = Field(default_factory=dict)
+    diff: dict[str, Any] = Field(default_factory=dict)
+    mutation_data: dict[str, Any] = Field(default_factory=dict)
+    status: str = "preview"
+    error: str = ""
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class NarrativeStateOverviewOut(BaseModel):
+    runtime: StoryRuntimeStateOut
+    character_machines: list[CharacterStateMachineOut] = Field(default_factory=list)
+    relationship_states: list[CharacterRelationshipStateOut] = Field(default_factory=list)
+    latest_timeline: StoryTimelineSnapshotOut | None = None
+    arc_states: list[StoryArcStateOut] = Field(default_factory=list)
+    latest_scene_plan: ScenePlanOut | None = None
+    latest_beat_plan: BeatPlanOut | None = None
+    latest_foreshadow_graph: ForeshadowGraphSnapshotOut | None = None
+    latest_consistency_report: ConsistencyGateReportOut | None = None
+    recent_events: list[NarrativeStateEventOut] = Field(default_factory=list)
+    latest_mutation_log: StateMutationLogOut | None = None
+
+
+class NarrativeRebuildOut(BaseModel):
+    message: str
+    runtime: StoryRuntimeStateOut
+    character_machines: int = 0
+    relationship_states: int = 0
+    arc_states: int = 0
+    timeline_snapshots: int = 0
+    foreshadow_graph_snapshots: int = 0
 
 
 # --- Training / Examples ---

@@ -15,12 +15,13 @@ import { OutlineCatalogEditor } from "@/components/OutlineCatalogEditor";
 import { OutlinePlanPanel, type OutlinePlan } from "@/components/OutlinePlanPanel";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
 import { CharacterGraphPanel } from "@/components/CharacterGraphPanel";
+import { NarrativeStatePanel } from "@/components/NarrativeStatePanel";
 import { RequireAuth } from "@/components/RequireAuth";
 import { useAuth } from "@/components/AuthProvider";
 
-type Tab = "ai" | "write" | "outline" | "world" | "characters" | "foreshadowing" | "settings";
+type Tab = "ai" | "write" | "outline" | "world" | "characters" | "narrative" | "foreshadowing" | "settings";
 
-const TAB_KEYS: Tab[] = ["ai", "write", "outline", "world", "characters", "foreshadowing", "settings"];
+const TAB_KEYS: Tab[] = ["ai", "write", "outline", "world", "characters", "narrative", "foreshadowing", "settings"];
 const PACE_CATEGORY_LABEL: Record<string, string> = {
   empty_content: "空正文",
   missing_progress: "缺少推进",
@@ -236,7 +237,7 @@ export default function BookWorkspacePage() {
       <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <AppTopBar sticky backHref="/dashboard" backLabel="书架" title={book.title}>
         <nav className="workspace-tabs" aria-label="书籍工作台导航">
-          {(["write", "outline", "world", "characters", "foreshadowing", "ai", "settings"] as Tab[]).map((t) => (
+          {(["write", "outline", "world", "characters", "narrative", "foreshadowing", "ai", "settings"] as Tab[]).map((t) => (
             <button
               key={t}
               className={`workspace-tab${tab === t ? " is-active" : ""}`}
@@ -249,6 +250,7 @@ export default function BookWorkspacePage() {
                   outline: "大纲",
                   world: "世界观",
                   characters: "人物图谱",
+                  narrative: "叙事状态",
                   foreshadowing: "伏笔",
                   settings: "设置",
                 }[t]
@@ -462,6 +464,16 @@ export default function BookWorkspacePage() {
           <CharacterGraphPanel
             bookId={id}
             chapters={chapters}
+            activeChapter={activeChapter}
+            disabled={actionBusy}
+            activeBtn={activeBtn}
+            runBtn={runBtn}
+          />
+        )}
+
+        {tab === "narrative" && (
+          <NarrativeStatePanel
+            bookId={id}
             activeChapter={activeChapter}
             disabled={actionBusy}
             activeBtn={activeBtn}

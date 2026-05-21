@@ -13,7 +13,14 @@ from app.models import (
     CharacterState,
     FeedbackAnnotation,
     Foreshadowing,
+    ForeshadowGraphSnapshot,
     GenerationRun,
+    BeatPlan,
+    ConsistencyReport,
+    NarrativeStateEvent,
+    ScenePlan,
+    StateMutationLog,
+    StoryTimelineSnapshot,
 )
 from app.vector_store import get_vector_store
 
@@ -59,6 +66,11 @@ async def clear_chapter_content_and_sync(
         "token_usage",
         "last_regenerate_mode",
         "last_user_feedback",
+        "narrative_state_version",
+        "narrative_state_mutation",
+        "narrative_state_mutation_hash",
+        "narrative_state_mutation_applied",
+        "narrative_state_mutation_applied_at",
     ):
         meta.pop(key, None)
     chapter.generation_meta = meta
@@ -68,8 +80,29 @@ async def clear_chapter_content_and_sync(
     r = await db.execute(delete(ChapterSummary).where(ChapterSummary.chapter_id == chapter_id))
     stats["chapter_summaries"] = r.rowcount or 0
 
+    r = await db.execute(delete(StateMutationLog).where(StateMutationLog.chapter_id == chapter_id))
+    stats["state_mutation_logs"] = r.rowcount or 0
+
+    r = await db.execute(delete(NarrativeStateEvent).where(NarrativeStateEvent.chapter_id == chapter_id))
+    stats["narrative_state_events"] = r.rowcount or 0
+
     r = await db.execute(delete(GenerationRun).where(GenerationRun.chapter_id == chapter_id))
     stats["generation_runs"] = r.rowcount or 0
+
+    r = await db.execute(delete(BeatPlan).where(BeatPlan.chapter_id == chapter_id))
+    stats["beat_plans"] = r.rowcount or 0
+
+    r = await db.execute(delete(ScenePlan).where(ScenePlan.chapter_id == chapter_id))
+    stats["scene_plans"] = r.rowcount or 0
+
+    r = await db.execute(delete(ConsistencyReport).where(ConsistencyReport.chapter_id == chapter_id))
+    stats["consistency_reports"] = r.rowcount or 0
+
+    r = await db.execute(delete(ForeshadowGraphSnapshot).where(ForeshadowGraphSnapshot.chapter_id == chapter_id))
+    stats["foreshadow_graph_snapshots"] = r.rowcount or 0
+
+    r = await db.execute(delete(StoryTimelineSnapshot).where(StoryTimelineSnapshot.chapter_id == chapter_id))
+    stats["story_timeline_snapshots"] = r.rowcount or 0
 
     r = await db.execute(delete(FeedbackAnnotation).where(FeedbackAnnotation.chapter_id == chapter_id))
     stats["feedback_annotations"] = r.rowcount or 0

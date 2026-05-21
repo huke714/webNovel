@@ -92,6 +92,14 @@
 - 结尾钩子：{{ outline.hook or chapter_card.hook }}
 - 目标字数：{{ word_count_min }}-{{ word_count_max }}字
 
+{% if narrative_context %}
+## Narrative State Engine（修订/重写约束）
+{{ narrative_context.runtime_state }}
+{{ narrative_context.scene_plan }}
+{{ narrative_context.beat_plan }}
+{{ narrative_context.gate_report }}
+{% endif %}
+
 ## 当前章节正文（待{% if mode == "revise" %}修订{% else %}替换{% endif %}）
 {{ current_content }}
 
@@ -107,6 +115,6 @@
   "summary": "本章摘要约200字（人物名与名册一致）",
   "new_foreshadowing": [{"desc": "描述", "importance": "high|medium|low"}],
   "resolved_foreshadowing_ids": [],
-  "character_state_updates": [{"character_id": "人物名册方括号内 UUID", "changes": {}],
+  "character_state_updates": [{"character_id": "人物名册方括号内 UUID", "changes": {}}],
   "emotion_curve_actual": ["压抑", "爆发", "余韵"]
 }
