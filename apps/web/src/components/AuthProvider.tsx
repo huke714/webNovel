@@ -6,7 +6,6 @@ import {
   clearStoredAuth,
   emitAuthChanged,
   getStoredAccessToken,
-  getStoredUser,
   hasPermission,
   hasRole,
   onAuthChanged,
@@ -40,8 +39,8 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(() => getStoredUser());
-  const [accessToken, setAccessToken] = useState<string | null>(() => getStoredAccessToken());
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
   const [initializing, setInitializing] = useState(true);
 
   const applyAuth = useCallback((auth: AuthResponse) => {

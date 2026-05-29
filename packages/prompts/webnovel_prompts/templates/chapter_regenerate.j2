@@ -98,6 +98,10 @@
 {{ narrative_context.scene_plan }}
 {{ narrative_context.beat_plan }}
 {{ narrative_context.gate_report }}
+{% if narrative_context.mutation_snapshot %}
+### 已提交 Mutation 后状态摘要
+{{ narrative_context.mutation_snapshot }}
+{% endif %}
 {% endif %}
 
 ## 当前章节正文（待{% if mode == "revise" %}修订{% else %}替换{% endif %}）

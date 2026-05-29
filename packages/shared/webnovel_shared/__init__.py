@@ -33,6 +33,7 @@ from webnovel_shared.schemas import (
     QualityReport,
     StyleBootstrapRequest,
     WorldSettingOut,
+    WorldSettingUpdate,
 )
 
 __all__ = [
@@ -71,4 +72,5 @@ __all__ = [
     "QualityReport",
     "StyleBootstrapRequest",
     "WorldSettingOut",
+    "WorldSettingUpdate",
 ]

@@ -14,6 +14,7 @@ from app.services.outline_manage import (
     clear_outline,
     create_starter_chapter,
     delete_chapter_and_renumber,
+    delete_chapters_batch_and_renumber,
     ensure_chapter_placeholders,
 )
 from app.services.outline_plan import (
@@ -25,6 +26,8 @@ from app.services.outline_plan import (
 )
 from app.services.peer_review import review_book_outline
 from webnovel_shared.schemas import (
+    BatchDeleteChaptersOut,
+    BatchDeleteChaptersRequest,
     ManualChapterCreate,
     ManualChapterOut,
     OutlineGenerateOut,
@@ -390,6 +393,27 @@ async def add_outline_chapter(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return ManualChapterOut(chapter_id=ch.id, order_index=ch.order_index, title=ch.title)
+
+
+@router.post("/chapters/batch-delete", response_model=BatchDeleteChaptersOut)
+async def batch_delete_outline_chapters(
+    book_id: uuid.UUID,
+    body: BatchDeleteChaptersRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """从大纲目录批量删除章节（含正文与相关记录）。"""
+    await _assert_book(db, book_id, user.id)
+    try:
+        deleted, remaining = await delete_chapters_batch_and_renumber(
+            db, book_id, body.chapter_ids
+        )
+    except ValueError as e:
+        msg = str(e)
+        if "not found" in msg.lower():
+            raise HTTPException(404, msg) from e
+        raise HTTPException(status_code=400, detail=msg) from e
+    return BatchDeleteChaptersOut(deleted=deleted, remaining_chapters=remaining)
 
 
 @router.delete("/chapters/{chapter_id}")

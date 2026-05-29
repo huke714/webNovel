@@ -342,6 +342,11 @@ class ChapterGenerationMeta(BaseModel):
     narrative_state_mutation_applied: bool = False
     narrative_state_mutation_applied_at: str | None = None
     narrative_state_post_check: dict[str, Any] = Field(default_factory=dict)
+    scene_plan_id: str = ""
+    beat_plan_id: str = ""
+    generation_run_id: str = ""
+    nse_repair_attempts: int = 0
+    graph_sync_failed: bool = False
 
 
 class ChapterOut(BaseModel):
@@ -369,6 +374,10 @@ class ChapterGenerateRequest(BaseModel):
     title_style: str = Field("", description="章标题风格提示，留空则按类型推断")
     resolve_foreshadowing_ids: list[UUID] = Field(default_factory=list)
     stream: bool = True
+    generation_mode: str = Field(
+        "standard",
+        description="standard | segmented — 分段按场景生成后拼接",
+    )
 
 
 class ChapterTitleGenerateOut(BaseModel):
@@ -400,6 +409,10 @@ class ChapterRegenerateRequest(BaseModel):
     word_count_min: int = 2500
     word_count_max: int = 4000
     stream: bool = True
+    last_mutation_event_id: UUID | None = Field(
+        None,
+        description="重生成前已提交的 mutation 事件 ID，用于对齐 runtime 快照",
+    )
 
 
 class ReorderItem(BaseModel):
@@ -424,6 +437,15 @@ class ManualChapterOut(BaseModel):
     chapter_id: UUID
     order_index: int
     title: str
+
+
+class BatchDeleteChaptersRequest(BaseModel):
+    chapter_ids: list[UUID] = Field(..., min_length=1, max_length=500)
+
+
+class BatchDeleteChaptersOut(BaseModel):
+    deleted: int
+    remaining_chapters: int
 
 
 class OutlineGenerateRequest(BaseModel):
@@ -583,6 +605,13 @@ class ConsistencyReportOut(BaseModel):
 
 
 # --- World / Characters ---
+class WorldSettingUpdate(BaseModel):
+    era_background: str | None = None
+    power_system: dict[str, Any] | None = None
+    factions: list[dict[str, Any]] | None = None
+    key_rules: list[str] | None = None
+
+
 class WorldSettingOut(BaseModel):
     id: UUID
     book_id: UUID
@@ -725,6 +754,21 @@ class CharacterGraphCorrectionOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ForeshadowingCreate(BaseModel):
+    description: str = Field(..., min_length=1, max_length=2000)
+    status: str = "open"
+    importance: str = "medium"
+    planted_chapter_id: UUID | None = None
+
+
+class ForeshadowingUpdate(BaseModel):
+    description: str | None = Field(None, min_length=1, max_length=2000)
+    status: str | None = None
+    importance: str | None = None
+    planted_chapter_id: UUID | None = None
+    resolved_chapter_id: UUID | None = None
+
+
 class ForeshadowingOut(BaseModel):
     id: UUID
     book_id: UUID
@@ -733,6 +777,78 @@ class ForeshadowingOut(BaseModel):
     importance: str
     planted_chapter_id: UUID | None
     resolved_chapter_id: UUID | None
+
+    model_config = {"from_attributes": True}
+
+
+class GenerationRunOut(BaseModel):
+    id: UUID
+    chapter_id: UUID
+    status: str
+    scene_plan_id: UUID | None = None
+    beat_plan_id: UUID | None = None
+    retrieved_memory_ids: list[str] = Field(default_factory=list)
+    injected_foreshadowing: list[Any] = Field(default_factory=list)
+    prompt_hash: str = ""
+    model_id: str = ""
+    token_usage: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AiOperationRunOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID | None = None
+    generation_run_id: UUID | None = None
+    operation_type: str
+    status: str = "completed"
+    product_label: str = ""
+    audit_data: dict[str, Any] = Field(default_factory=dict)
+    token_usage: dict[str, Any] = Field(default_factory=dict)
+    model_id: str = ""
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ChapterContextSnapshotOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID
+    operation_id: UUID | None = None
+    context_data: dict[str, Any] = Field(default_factory=dict)
+    context_hash: str = ""
+    version: str = "context-v1"
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class NovelDiagnosisReportOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID | None = None
+    operation_id: UUID | None = None
+    report_data: dict[str, Any] = Field(default_factory=dict)
+    status: str = "completed"
+    score: int = 0
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ChapterContinuitySnapshotOut(BaseModel):
+    id: UUID
+    book_id: UUID
+    chapter_id: UUID
+    operation_id: UUID | None = None
+    chapter_order: int = 0
+    snapshot_data: dict[str, Any] = Field(default_factory=dict)
+    source: str = "manual_save"
+    created_at: datetime
 
     model_config = {"from_attributes": True}
 
@@ -1062,6 +1178,7 @@ class MemoryContextOut(BaseModel):
     short_term: list[str]
     long_term: list[dict[str, Any]]
     few_shot: list[dict[str, Any]]
+    retrieved_memory_ids: list[str] = Field(default_factory=list)
 
 
 # --- Analytics ---

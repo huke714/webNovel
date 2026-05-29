@@ -52,7 +52,7 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _step_dict(arc: ChapterArc, index: int, *, status: str = "pending") -> dict[str, Any]:
+def _step_dict(arc: ChapterArc, index: int, *, status: str = "pending", arc_id: str = "") -> dict[str, Any]:
     step: dict[str, Any] = {
         "index": index,
         "start": arc.start,
@@ -61,6 +61,7 @@ def _step_dict(arc: ChapterArc, index: int, *, status: str = "pending") -> dict[
         "chapter_count": arc.chapter_count,
         "status": status,
         "generated_at": None,
+        "arc_id": arc_id or f"arc_{index}",
     }
     if arc.milestones:
         step["milestones"] = list(arc.milestones)
@@ -71,7 +72,7 @@ def _step_dict(arc: ChapterArc, index: int, *, status: str = "pending") -> dict[
 
 def build_plan_steps(arcs: list[ChapterArc], target: int) -> list[dict[str, Any]]:
     normalized = rebalance_arcs_to_target(arcs, target)
-    return [_step_dict(arc, i + 1) for i, arc in enumerate(normalized)]
+    return [_step_dict(arc, i + 1, arc_id=f"arc_{i + 1}") for i, arc in enumerate(normalized)]
 
 
 def get_stored_outline_plan(book: Book) -> dict[str, Any] | None:

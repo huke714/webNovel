@@ -3,6 +3,7 @@
 import type { CSSProperties } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 const THEME_CHARS = ["读", "不", "如", "写"];
 
@@ -134,6 +135,12 @@ export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界
         <div className="hero-splash-vignette" />
       </div>
 
+      {isLanding ? (
+        <div className="hero-splash-theme">
+          <ThemeToggle compact />
+        </div>
+      ) : null}
+
       <div className="hero-splash-content">
         <p className="hero-splash-brand">世界线编辑器</p>
 
@@ -173,15 +180,15 @@ export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界
               <span className="hero-splash-sub-accent">在无限可能里，编织属于你的故事线</span>
             </p>
             <div className="hero-splash-actions">
-              <Link href={user ? "/dashboard" : "/login"} className="btn btn-primary hero-splash-cta hero-splash-cta--primary">
+              <Link href={user ? "/" : "/login"} className="btn btn-primary hero-splash-cta hero-splash-cta--primary">
                 <span className="hero-splash-cta-shine" aria-hidden />
                 {user ? "进入工作台" : "登录开始写作"}
                 <span className="hero-splash-cta-arrow" aria-hidden>
                   →
                 </span>
               </Link>
-              <Link href={user ? "/settings/ai" : "/register"} className="btn btn-ghost hero-splash-cta">
-                {user ? "配置 AI 模型" : "注册账号"}
+              <Link href={user ? "/" : "/login"} className="btn btn-ghost hero-splash-cta">
+                {user ? "打开书架" : "使用邀请账号登录"}
               </Link>
             </div>
             <section className="hero-splash-features" aria-label="核心能力">

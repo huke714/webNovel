@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BeatPlan, Chapter, ConsistencyReport, ScenePlan
+from app.models import BeatPlan, Book, Chapter, ConsistencyReport, ScenePlan
 from app.services.narrative_state.event_log import NarrativeStateEventLog, stable_state_hash
 from webnovel_shared.schemas import ChapterGenerateResult
 
@@ -18,7 +18,15 @@ class PostGenerationConsistencyCheck:
     async def validate(self, chapter: Chapter, result: ChapterGenerateResult) -> ConsistencyReport:
         scene_plan = await self._latest(ScenePlan, chapter.id)
         beat_plan = await self._latest(BeatPlan, chapter.id)
-        issues = self._issues(result.content or "", scene_plan.plan_data if scene_plan else {}, beat_plan.plan_data if beat_plan else {})
+        book_r = await self.db.execute(select(Book).where(Book.id == chapter.book_id))
+        book = book_r.scalar_one_or_none()
+        issues = self._issues(
+            result.content or "",
+            scene_plan.plan_data if scene_plan else {},
+            beat_plan.plan_data if beat_plan else {},
+            book=book,
+            result=result,
+        )
         status = "blocking" if any(i.get("severity") == "block" for i in issues) else "passed"
         report_data = {
             "chapter_order": chapter.order_index,
@@ -53,8 +61,27 @@ class PostGenerationConsistencyCheck:
         )
         return report
 
-    def _issues(self, content: str, scene_plan: dict[str, Any], beat_plan: dict[str, Any]) -> list[dict[str, Any]]:
+    def _issues(
+        self,
+        content: str,
+        scene_plan: dict[str, Any],
+        beat_plan: dict[str, Any],
+        *,
+        book: Book | None = None,
+        result: ChapterGenerateResult | None = None,
+    ) -> list[dict[str, Any]]:
         issues: list[dict[str, Any]] = []
+        protagonist = (book.metadata_ or {}).get("protagonist_name", "") if book else ""
+        if protagonist and content and protagonist not in content:
+            issues.append(
+                {
+                    "severity": "block",
+                    "category": "character.protagonist_missing",
+                    "message": f"正文未出现主角名「{protagonist}」",
+                    "suggestion": "重写正文或修正主角称呼",
+                    "source": "deterministic",
+                }
+            )
         if not content.strip():
             return [
                 {
@@ -77,6 +104,21 @@ class PostGenerationConsistencyCheck:
                     "source": "deterministic",
                 }
             )
+        for beat in beats:
+            text = str(beat.get("beat") or beat.get("action") or "").strip()
+            if len(text) < 4:
+                continue
+            keywords = [text[:12], text[:6]] if len(text) >= 6 else [text]
+            if not any(kw in content for kw in keywords if kw):
+                issues.append(
+                    {
+                        "severity": "warn",
+                        "category": "post_generation.beat_coverage",
+                        "message": f"正文可能未覆盖 Beat #{beat.get('index') or '?'}：{text[:40]}",
+                        "suggestion": "补写对应动作链或调整 Beat Plan",
+                        "source": "deterministic",
+                    }
+                )
         for scene in scenes:
             location = str(scene.get("location") or "")
             if location and location != "未定地点" and location not in content:

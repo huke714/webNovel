@@ -8,7 +8,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Book, Chapter, Character
+from app.models import Book, Chapter, Character, NarrativeStateEvent
+from app.workflows.narrative_prompt_format import format_for_prompt
 from app.services.book_export import html_to_plain
 from app.services.character_roster import ensure_story_cast
 from app.services.chapter_stage_context import build_slow_chapter_context
@@ -44,6 +45,8 @@ class GenerationPromptBundle:
     system: str
     critical: dict
     narrative_context: dict[str, Any]
+    retrieved_memory_ids: list[str]
+    injected_foreshadowing: list[dict[str, str]]
 
 
 @dataclass(slots=True)
@@ -147,6 +150,8 @@ async def build_generation_prompt(
         system=system,
         critical=critical,
         narrative_context=narrative,
+        retrieved_memory_ids=list(ctx.retrieved_memory_ids),
+        injected_foreshadowing=[],
     )
 
 
@@ -178,6 +183,16 @@ async def build_regenerate_prompt(
     novel_config = get_novel_config(book)
     chapter_card = build_chapter_card(book, chapter, outline, config=novel_config)
     rule_prompt_block = format_rule_prompt_block(novel_config, chapter_card)
+    narrative = dict(narrative_context or {})
+    if req.last_mutation_event_id:
+        ev_r = await db.execute(
+            select(NarrativeStateEvent).where(NarrativeStateEvent.id == req.last_mutation_event_id)
+        )
+        event = ev_r.scalar_one_or_none()
+        if event and event.after_state:
+            narrative["mutation_snapshot"] = format_for_prompt({"characters": event.after_state.get("characters", [])})
+        else:
+            narrative.setdefault("mutation_snapshot", "（未找到 mutation 事件，将使用当前 runtime）")
     prompt = render_template(
         PromptTemplate.CHAPTER_REGENERATE,
         mode=mode,
@@ -206,7 +221,7 @@ async def build_regenerate_prompt(
         },
         rule_prompt_block=rule_prompt_block,
         chapter_card=chapter_card.model_dump(),
-        narrative_context=narrative_context or {},
+        narrative_context=narrative,
         word_count_min=req.word_count_min,
         word_count_max=req.word_count_max,
         temp_guidance=(req.temp_guidance or "").strip(),
@@ -216,5 +231,5 @@ async def build_regenerate_prompt(
         book_id=chapter.book_id,
         prompt=prompt,
         characters=list(characters),
-        narrative_context=narrative_context or {},
+        narrative_context=narrative,
     )

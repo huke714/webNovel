@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Book, Character, Chapter, StoryTimelineSnapshot
 
+UNKNOWN_LOCATIONS = {"未定地点", "未知地点", "未知", "不明", "待定"}
+
 
 async def latest_timeline(
     db: AsyncSession,
@@ -59,6 +61,10 @@ async def get_or_seed_timeline(
     return snap
 
 
+def is_unknown_location(value: Any) -> bool:
+    return str(value or "").strip() in UNKNOWN_LOCATIONS
+
+
 def validate_timeline(scene_plan: dict[str, Any], timeline_data: dict[str, Any]) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
     locations = timeline_data.get("character_locations") or {}
@@ -68,7 +74,13 @@ def validate_timeline(scene_plan: dict[str, Any], timeline_data: dict[str, Any])
         scene_text = " ".join(str(scene.get(k) or "") for k in ("goal", "conflict"))
         for participant in scene.get("participants") or []:
             known = locations.get(participant)
-            if known and scene_location and known != scene_location:
+            if (
+                known
+                and scene_location
+                and known != scene_location
+                and not is_unknown_location(known)
+                and not is_unknown_location(scene_location)
+            ):
                 cost_key = f"{known}->{scene_location}"
                 has_travel_beat = any(k in scene_text for k in ("前往", "赶到", "来到", "返回", "移动", "入城", "出城"))
                 issues.append(

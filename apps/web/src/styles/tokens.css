@@ -1,0 +1,86 @@
+/* Design tokens — imported by globals.css */
+:root {
+  --bg: #0a0a0d;
+  --surface: #101014;
+  --surface-raised: #16161c;
+  --surface-soft: #0f1015;
+  --surface-overlay: #1c1c24;
+  --surface-overlay-hover: #23232d;
+  --canvas-bg: #121218;
+  --card-bg: rgba(16, 16, 20, 0.82);
+  --card-muted-bg: rgba(16, 16, 20, 0.62);
+  --input-bg: rgba(255, 255, 255, 0.035);
+  --input-focus-bg: rgba(255, 255, 255, 0.055);
+
+  --border: rgba(255, 255, 255, 0.06);
+  --border-subtle: rgba(255, 255, 255, 0.03);
+  --border-strong: rgba(255, 255, 255, 0.12);
+
+  --text: #e8e6e3;
+  --text-secondary: #a8a6a3;
+  --muted: #6b6968;
+  --muted-strong: #c1c7d0;
+
+  --accent: #d4a84b;
+  --accent-dim: rgba(212, 168, 75, 0.15);
+  --accent-hover: rgba(212, 168, 75, 0.25);
+  --accent-rgb: 212, 168, 75;
+
+  --success: #5cb870;
+  --warn: #d4a84b;
+  --danger: #e05555;
+
+  --scroll-track: transparent;
+  --scroll-thumb: rgba(139, 137, 152, 0.35);
+  --scroll-thumb-hover: rgba(212, 168, 75, 0.55);
+  --scroll-thumb-active: rgba(212, 168, 75, 0.75);
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  --font-sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", serif;
+  --font-mono: "JetBrains Mono", "Fira Code", monospace;
+  --font-ui: var(--font-sans);
+  --font-display: var(--font-sans);
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+
+  --leading-tight: 1.2;
+  --leading-ui: 1.55;
+  --leading-editor: 1.9;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.22);
+  --shadow-panel: 0 18px 44px rgba(0, 0, 0, 0.3);
+  --ring: 0 0 0 3px rgba(var(--accent-rgb), 0.16);
+
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-panel: 260ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasized: cubic-bezier(0.2, 0, 0, 1.2);
+
+  --sidebar-width-expanded: 220px;
+  --sidebar-width-collapsed: 52px;
+  --icon-rail-width: 48px;
+  --pane-width: 400px;
+  --status-bar-height: 36px;
+  --page-max: 1120px;
+}

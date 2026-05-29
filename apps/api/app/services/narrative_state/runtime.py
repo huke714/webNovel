@@ -35,8 +35,16 @@ from app.services.narrative_state.foreshadow_graph import (
 from app.services.narrative_state.relationship_engine import sync_relationship_states
 from app.services.narrative_state.timeline_engine import get_or_seed_timeline, latest_timeline
 from app.services.narrative_state.event_log import NarrativeStateEventLog
+from app.services.narrative_state.narrative_engine_config import (
+    DEFAULT_NSE_VERSION,
+    get_narrative_engine_version,
+    use_event_replay,
+)
 
-RUNTIME_VERSION = "nse-v1"
+RUNTIME_VERSION = DEFAULT_NSE_VERSION
+
+# Re-export for callers that import from runtime module
+from app.workflows.narrative_prompt_format import format_for_prompt  # noqa: E402,F401
 
 
 class StoryRuntimeEngine:
@@ -52,6 +60,7 @@ class StoryRuntimeEngine:
     ) -> StoryRuntimeState:
         book = await self._book(book_id)
         chapter = await self._chapter(chapter_id) if chapter_id else None
+        nse_version = get_narrative_engine_version(book.metadata_)
         if rebuild:
             await self._rebuild_from_events(book_id, chapter.order_index if chapter else None)
         characters = await self._characters(book_id)
@@ -71,27 +80,37 @@ class StoryRuntimeEngine:
             fs_graph = await save_foreshadow_graph_snapshot(self.db, book_id, chapter, source="runtime")
 
         state = await self._runtime(book_id)
-        data = await self._build_state_data(
-            book,
-            chapter,
-            characters,
-            machines,
-            relationships,
-            timeline,
-            arcs,
-            fs_graph,
-            graph_snap,
-        )
+        if use_event_replay(book.metadata_) and state and not rebuild:
+            data = dict(state.state_data or {})
+            data["version"] = nse_version
+            await self._apply_active_event_overlay(data, chapter.order_index if chapter else None)
+        else:
+            data = await self._build_state_data(
+                book,
+                chapter,
+                characters,
+                machines,
+                relationships,
+                timeline,
+                arcs,
+                fs_graph,
+                graph_snap,
+            )
+            data["version"] = nse_version
         if rebuild or not state:
             if not state:
-                state = StoryRuntimeState(book_id=book_id, version=RUNTIME_VERSION, state_data=data)
+                state = StoryRuntimeState(book_id=book_id, version=nse_version, state_data=data)
                 self.db.add(state)
             else:
                 state.state_data = data
-                state.version = RUNTIME_VERSION
+                state.version = nse_version
         else:
             state.state_data = data
-            state.version = RUNTIME_VERSION
+            state.version = nse_version
+        meta = dict(book.metadata_ or {})
+        if meta.get("narrative_engine_version") != nse_version:
+            meta["narrative_engine_version"] = nse_version
+            book.metadata_ = meta
         await self.db.flush()
         return state
 
@@ -243,10 +262,17 @@ class StoryRuntimeEngine:
         return result.scalar_one_or_none()
 
     async def _rebuild_from_events(self, book_id: uuid.UUID, through_order: int | None = None) -> None:
-        """Invalidate derived snapshots after the rebuild point; active events remain replay source."""
-        # Keep source event rows as the durable replay log; stale snapshots are ignored by order-aware readers.
-        # Physical deletion is handled by cleanup services to avoid surprising data loss during read-time rebuilds.
-        _ = (book_id, through_order)
+        """Rebuild runtime overlay from active mutation events up to through_order."""
+        state = await self._runtime(book_id)
+        if not state or not state.state_data:
+            return
+        data = dict(state.state_data)
+        data.pop("replay", None)
+        await self._apply_active_event_overlay(data, through_order)
+        state.state_data = data
+        state.version = get_narrative_engine_version(
+            (await self._book(book_id)).metadata_
+        )
 
     async def _apply_active_event_overlay(self, data: dict[str, Any], through_order: int | None) -> None:
         book_id = uuid.UUID(str((data.get("book") or {}).get("id")))

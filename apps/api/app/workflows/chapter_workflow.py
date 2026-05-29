@@ -21,6 +21,12 @@ from app.services.chapter_diagnosis.issue_utils import (
 from app.services.generation_state import merge_generation_meta
 from app.services.memory import MemoryService
 from app.services.narrative_state import PostGenerationConsistencyCheck, StateMutationEngine
+from app.services.workbench_records import (
+    create_ai_operation,
+    save_context_snapshot,
+    save_continuity_snapshot,
+    save_diagnosis_report,
+)
 from webnovel_model_router import ModelRouter
 from webnovel_shared.schemas import ChapterGenerateRequest, ChapterGenerateResult, PaceMetrics
 
@@ -82,9 +88,9 @@ async def apply_generation_result(
         book_id,
         chapter_id,
         result.summary,
-        [nf.model_dump() for nf in result.new_foreshadowing],
+        [nf.model_dump(mode="json") for nf in result.new_foreshadowing],
         result.resolved_foreshadowing_ids,
-        [u.model_dump() for u in result.character_state_updates],
+        [u.model_dump(mode="json") for u in result.character_state_updates],
     )
     chapter.title = result.title
     chapter.content = result.content
@@ -99,6 +105,36 @@ async def apply_generation_result(
         run_status="completed",
         last_error="",
     )
+    if (chapter.content or "").strip():
+        try:
+            post_report = await PostGenerationConsistencyCheck(db).validate(chapter, result)
+            chapter.generation_meta = merge_generation_meta(
+                chapter.generation_meta,
+                narrative_state_post_check=post_report.report_data,
+            )
+            if post_report.status == "blocking":
+                messages = [
+                    str(i.get("message") or i.get("category") or "")
+                    for i in (post_report.report_data or {}).get("issues", [])
+                    if i.get("severity") == "block"
+                ]
+                block_msg = "生成后 NSE 校验阻断状态变更：" + "；".join(messages[:3])
+                chapter.generation_meta = merge_generation_meta(
+                    chapter.generation_meta,
+                    run_status="blocked",
+                    last_error=block_msg,
+                )
+                logger.warning(
+                    "narrative state post-check blocked mutation chapter_id=%s: %s",
+                    chapter_id,
+                    block_msg,
+                )
+            else:
+                await StateMutationEngine(db, router).mutate_after_generation(chapter, result)
+        except RuntimeError:
+            raise
+        except Exception as e:
+            logger.warning("narrative state mutation failed chapter_id=%s: %s", chapter_id, e)
     diagnosis = ChapterDiagnosisService(db, router)
     try:
         (
@@ -122,7 +158,7 @@ async def apply_generation_result(
         chapter.generation_meta = merge_generation_meta(
             chapter.generation_meta,
             consistency_auto_fixed=diag_auto_fixed,
-            consistency_issues=[i.model_dump() for i in consistency_legacy],
+            consistency_issues=[i.model_dump(mode="json") for i in consistency_legacy],
             pace_auto_fixed=diag_auto_fixed,
             pace_repair_attempts=diag_repair_attempts,
         )
@@ -169,19 +205,40 @@ async def apply_generation_result(
                 await CharacterGraphService(db, router).update_from_chapter(book, chapter)
         except Exception as e:
             logger.warning("character graph update after generation failed chapter_id=%s: %s", chapter_id, e)
-        try:
-            post_report = await PostGenerationConsistencyCheck(db).validate(chapter, result)
             chapter.generation_meta = merge_generation_meta(
                 chapter.generation_meta,
-                narrative_state_post_check=post_report.report_data,
+                graph_sync_failed=True,
+                last_error=str(e)[:500],
             )
-            if post_report.status == "blocking":
-                messages = [
-                    str(i.get("message") or i.get("category") or "")
-                    for i in (post_report.report_data or {}).get("issues", [])
-                    if i.get("severity") == "block"
-                ]
-                raise RuntimeError("生成后 NSE 校验阻断状态变更：" + "；".join(messages[:3]))
-            await StateMutationEngine(db, router).mutate_after_generation(chapter, result)
+        try:
+            async with db.begin_nested():
+                operation = await create_ai_operation(
+                    db,
+                    book_id=book_id,
+                    chapter_id=chapter_id,
+                    operation_type="chapter_generate",
+                    product_label="AI副驾驶写作",
+                    status=(chapter.generation_meta or {}).get("state", {}).get("run_status", "completed"),
+                    model_id=model_id or "",
+                    token_usage=token_usage or {},
+                    audit_data={
+                        "prompt_hash": prompt_hash or "",
+                        "slow_brake": slow_brake,
+                        "resolved_foreshadowing_ids": result.resolved_foreshadowing_ids,
+                    },
+                )
+                await save_context_snapshot(db, chapter, operation=operation, source="chapter_generate")
+                await save_continuity_snapshot(db, chapter, operation=operation, source="chapter_generate")
+                if result.diagnosis_issues and result.diagnosis_metrics:
+                    await save_diagnosis_report(
+                        db,
+                        chapter,
+                        issues=result.diagnosis_issues,
+                        metrics=result.diagnosis_metrics,
+                        summary="AI小说诊断已随章节生成完成",
+                        score=int(result.diagnosis_score or compute_health_score(result.diagnosis_issues)),
+                        operation=operation,
+                        extra={"source": "chapter_generate"},
+                    )
         except Exception as e:
-            logger.warning("narrative state mutation failed chapter_id=%s: %s", chapter_id, e)
+            logger.warning("workbench product snapshot after generation failed chapter_id=%s: %s", chapter_id, e)

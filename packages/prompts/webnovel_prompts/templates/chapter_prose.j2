@@ -1,0 +1,12 @@
+## 风格与记忆（正文层）
+{{ world_setting }}
+
+{% for summary in recent_summaries %}
+- {{ summary }}
+{% endfor %}
+
+{% if temp_guidance %}
+作者指引：{{ temp_guidance }}
+{% endif %}
+
+目标字数 {{ word_count_min }}-{{ word_count_max }}。

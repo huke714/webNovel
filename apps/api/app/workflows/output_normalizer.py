@@ -6,7 +6,14 @@ import uuid
 from typing import Any
 
 from app.models import Character
+from pydantic import BaseModel, Field
+
 from webnovel_shared.schemas import ChapterGenerateResult
+
+
+class CharacterStateUpdateItem(BaseModel):
+    character_id: str
+    changes: dict[str, Any] = Field(default_factory=dict)
 
 
 def format_generation_error(err: Exception | None) -> str:
@@ -75,12 +82,12 @@ def _normalize_chapter_data(data: dict[str, Any], characters: list[Character]) -
         cid = _resolve_character_id(raw_id, lookup)
         if cid is None:
             continue
-        normalized_updates.append(
-            {
-                "character_id": str(cid),
-                "changes": upd.get("changes") if isinstance(upd.get("changes"), dict) else {},
-            }
-        )
+        changes = upd.get("changes") if isinstance(upd.get("changes"), dict) else {}
+        try:
+            item = CharacterStateUpdateItem(character_id=str(cid), changes=changes)
+            normalized_updates.append(item.model_dump())
+        except Exception:
+            continue
     data["character_state_updates"] = normalized_updates
     return data
 

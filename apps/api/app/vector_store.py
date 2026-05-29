@@ -45,10 +45,13 @@ class VectorStore:
         book_id: str,
         summary: str,
         volume_id: str | None = None,
+        order_index: int | None = None,
     ) -> str:
         col = self._collection("chapter_summaries")
         doc_id = self._doc_id("ch", chapter_id)
         metadata = {"book_id": book_id, "chapter_id": chapter_id}
+        if order_index is not None:
+            metadata["order_index"] = int(order_index)
         if volume_id:
             metadata["volume_id"] = volume_id
         col.upsert(ids=[doc_id], documents=[summary], metadatas=[metadata])
@@ -146,6 +149,7 @@ class VectorStore:
         book_id: str,
         summary: str,
         volume_id: str | None = None,
+        order_index: int | None = None,
     ) -> str:
         return await asyncio.to_thread(
             self.upsert_chapter_summary,
@@ -153,6 +157,7 @@ class VectorStore:
             book_id,
             summary,
             volume_id,
+            order_index,
         )
 
     async def upsert_example_fragment_async(

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
-import json
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.workflows.context_assembler import GenerationPromptBundle
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -16,7 +18,6 @@ from app.models import Chapter, GenerationRun
 from app.services.character_roster import ensure_story_cast
 from app.services.generation_state import merge_generation_meta
 from app.services.memory import MemoryService
-from app.services.narrative_state import BeatPlanner, ConsistencyGate, ScenePlanner, StoryRuntimeEngine
 from app.services.router_factory import get_model_router
 from app.vector_store import prompt_hash
 from app.workflows.chapter_workflow import apply_generation_result, attach_title_for_slow
@@ -26,6 +27,13 @@ from app.workflows.context_assembler import (
     build_regenerate_prompt,
     load_characters,
 )
+from app.services.narrative_state.foreshadow_resolve import filter_resolve_foreshadowing_ids
+from app.workflows.narrative_generation_pipeline import (
+    NarrativeGateBlockedError,
+    NarrativePrepareResult,
+    prepare_narrative_context,
+)
+from app.workflows.segment_writer import write_chapter_segments
 from app.workflows.output_normalizer import (
     format_generation_error,
     parse_chapter_result,
@@ -42,11 +50,19 @@ from webnovel_shared.schemas import (
 logger = logging.getLogger(__name__)
 
 
-class NarrativeGateBlockedError(RuntimeError):
-    def __init__(self, issues: list[dict[str, Any]]):
-        self.issues = issues
-        summary = "；".join(str(i.get("message") or i.get("category") or "未知问题") for i in issues[:3])
-        super().__init__(f"Narrative State Gate 阻断生成：{summary or '请先修复生成前一致性问题'}")
+def _dump_result_for_jsonb(result: ChapterGenerateResult) -> dict[str, Any]:
+    return result.model_dump(mode="json")
+
+
+def _apply_run_audit(
+    run: GenerationRun,
+    bundle_retrieved: list[str],
+    narrative: NarrativePrepareResult,
+) -> None:
+    run.retrieved_memory_ids = list(bundle_retrieved)
+    run.injected_foreshadowing = list(narrative.injected_foreshadowing)
+    run.scene_plan_id = narrative.scene_plan_id
+    run.beat_plan_id = narrative.beat_plan_id
 
 
 class GenerationService:
@@ -60,17 +76,64 @@ class GenerationService:
         chapter_id: uuid.UUID,
         req: ChapterGenerateRequest,
     ) -> ChapterGenerateResult:
-        narrative_context = await self._prepare_narrative_context(chapter_id, force=False)
-        bundle = await build_generation_prompt(self.db, self.memory, chapter_id, req, narrative_context)
+        narrative = await self._prepare_narrative_context(chapter_id, force=False)
+        bundle = await build_generation_prompt(self.db, self.memory, chapter_id, req, narrative.context)
+        bundle.injected_foreshadowing = narrative.injected_foreshadowing
         run = GenerationRun(chapter_id=chapter_id, status="running", prompt_hash=prompt_hash(bundle.prompt))
+        _apply_run_audit(run, bundle.retrieved_memory_ids, narrative)
         bundle.chapter.generation_meta = merge_generation_meta(
             bundle.chapter.generation_meta,
             phase="generating",
             run_status="running",
             last_error="",
+            scene_plan_id=str(narrative.scene_plan_id) if narrative.scene_plan_id else None,
+            beat_plan_id=str(narrative.beat_plan_id) if narrative.beat_plan_id else None,
+            nse_repair_attempts=narrative.repair_attempts or None,
         )
         self.db.add(run)
         await self.db.flush()
+        bundle.chapter.generation_meta = merge_generation_meta(
+            bundle.chapter.generation_meta,
+            generation_run_id=str(run.id),
+        )
+
+        if req.generation_mode == "segmented":
+            try:
+                content, _segments = await write_chapter_segments(
+                    self.db,
+                    self.router,
+                    chapter_id,
+                    narrative_context=narrative.context,
+                    contract_extra={
+                        "protagonist_name": bundle.critical.get("protagonist_name", ""),
+                        "resolve_foreshadowing_ids": [str(i) for i in req.resolve_foreshadowing_ids],
+                    },
+                )
+                result = ChapterGenerateResult(
+                    title=bundle.chapter.title or f"第{bundle.chapter.order_index}章",
+                    content=content,
+                    summary=(content or "")[:200],
+                    resolved_foreshadowing_ids=[str(i) for i in req.resolve_foreshadowing_ids],
+                )
+                result = await self._sanitize_result(bundle, result)
+                run.status = "completed"
+                run.raw_llm_json = _dump_result_for_jsonb(result)
+                await apply_generation_result(
+                    self.db,
+                    self.memory,
+                    self.router,
+                    bundle.chapter,
+                    bundle.book_id,
+                    chapter_id,
+                    result,
+                    model_id=run.model_id,
+                    prompt_hash=run.prompt_hash,
+                    slow_brake=req.slow_brake,
+                )
+                return result
+            except Exception as e:
+                run.status = "failed"
+                raise RuntimeError(format_generation_error(e)) from e
 
         temps = [0.78, 0.55] if req.mode == "slow_paced" else [0.8, 0.5]
         last_error: Exception | None = None
@@ -98,8 +161,9 @@ class GenerationService:
                     )
                 else:
                     result = parse_chapter_result(resp.content, bundle.characters)
+                result = await self._sanitize_result(bundle, result)
                 run.status = "completed"
-                run.raw_llm_json = result.model_dump()
+                run.raw_llm_json = _dump_result_for_jsonb(result)
                 run.model_id = f"{resp.provider}/{resp.model}"
                 run.token_usage = resp.usage
                 await apply_generation_result(
@@ -147,15 +211,20 @@ class GenerationService:
         chapter_id: uuid.UUID,
         req: ChapterGenerateRequest,
     ) -> AsyncIterator[str]:
-        narrative_context = await self._prepare_narrative_context(chapter_id, force=False)
-        bundle = await build_generation_prompt(self.db, self.memory, chapter_id, req, narrative_context)
+        narrative = await self._prepare_narrative_context(chapter_id, force=False)
+        bundle = await build_generation_prompt(self.db, self.memory, chapter_id, req, narrative.context)
+        bundle.injected_foreshadowing = narrative.injected_foreshadowing
         run = GenerationRun(chapter_id=chapter_id, status="running", prompt_hash=prompt_hash(bundle.prompt))
+        _apply_run_audit(run, bundle.retrieved_memory_ids, narrative)
         bundle.chapter.generation_meta = merge_generation_meta(
             bundle.chapter.generation_meta,
             phase="generating",
             run_status="running",
             last_error="",
             prompt_hash=run.prompt_hash,
+            scene_plan_id=str(narrative.scene_plan_id) if narrative.scene_plan_id else None,
+            beat_plan_id=str(narrative.beat_plan_id) if narrative.beat_plan_id else None,
+            nse_repair_attempts=narrative.repair_attempts or None,
         )
         self.db.add(run)
         await self.db.flush()
@@ -177,14 +246,19 @@ class GenerationService:
         chapter_id: uuid.UUID,
         req: ChapterRegenerateRequest,
     ) -> ChapterGenerateResult:
-        narrative_context = await self._prepare_narrative_context(chapter_id, force=False)
-        bundle = await build_regenerate_prompt(self.db, self.memory, chapter_id, req, narrative_context)
+        narrative = await self._prepare_narrative_context(chapter_id, force=False)
+        bundle = await build_regenerate_prompt(self.db, self.memory, chapter_id, req, narrative.context)
         run = GenerationRun(chapter_id=chapter_id, status="running", prompt_hash=prompt_hash(bundle.prompt))
+        ctx = await self.memory.build_context(bundle.book_id, chapter_id)
+        _apply_run_audit(run, list(ctx.retrieved_memory_ids), narrative)
         bundle.chapter.generation_meta = merge_generation_meta(
             bundle.chapter.generation_meta,
             phase="generating",
             run_status="running",
             last_error="",
+            scene_plan_id=str(narrative.scene_plan_id) if narrative.scene_plan_id else None,
+            beat_plan_id=str(narrative.beat_plan_id) if narrative.beat_plan_id else None,
+            nse_repair_attempts=narrative.repair_attempts or None,
         )
         self.db.add(run)
         await self.db.flush()
@@ -204,7 +278,7 @@ class GenerationService:
                 )
                 result = parse_chapter_result(resp.content, bundle.characters)
                 run.status = "completed"
-                run.raw_llm_json = result.model_dump()
+                run.raw_llm_json = _dump_result_for_jsonb(result)
                 run.model_id = f"{resp.provider}/{resp.model}"
                 run.token_usage = resp.usage
                 bundle.chapter.generation_meta = merge_generation_meta(
@@ -257,9 +331,11 @@ class GenerationService:
         chapter_id: uuid.UUID,
         req: ChapterRegenerateRequest,
     ) -> AsyncIterator[str]:
-        narrative_context = await self._prepare_narrative_context(chapter_id, force=False)
-        bundle = await build_regenerate_prompt(self.db, self.memory, chapter_id, req, narrative_context)
+        narrative = await self._prepare_narrative_context(chapter_id, force=False)
+        bundle = await build_regenerate_prompt(self.db, self.memory, chapter_id, req, narrative.context)
         run = GenerationRun(chapter_id=chapter_id, status="running", prompt_hash=prompt_hash(bundle.prompt))
+        ctx = await self.memory.build_context(bundle.book_id, chapter_id)
+        _apply_run_audit(run, list(ctx.retrieved_memory_ids), narrative)
         bundle.chapter.generation_meta = merge_generation_meta(
             bundle.chapter.generation_meta,
             phase="generating",
@@ -298,7 +374,7 @@ class GenerationService:
         run = await self._latest_stream_run(chapter_id)
         if run:
             run.status = "completed"
-            run.raw_llm_json = parsed.model_dump()
+            run.raw_llm_json = _dump_result_for_jsonb(parsed)
             run.model_id = run.model_id or "stream"
         chapter.generation_meta = merge_generation_meta(
             chapter.generation_meta,
@@ -317,44 +393,46 @@ class GenerationService:
         )
         return parsed
 
+    async def _sanitize_result(
+        self,
+        bundle: GenerationPromptBundle,
+        result: ChapterGenerateResult,
+    ) -> ChapterGenerateResult:
+        chapter = bundle.chapter
+        kept, warnings = await filter_resolve_foreshadowing_ids(
+            self.db,
+            bundle.book_id,
+            chapter.order_index,
+            [str(i) for i in result.resolved_foreshadowing_ids],
+        )
+        result.resolved_foreshadowing_ids = kept
+        if warnings:
+            chapter.generation_meta = merge_generation_meta(
+                chapter.generation_meta,
+                narrative_state_post_check={
+                    **(chapter.generation_meta or {}).get("narrative_state_post_check", {}),
+                    "foreshadow_resolve_warnings": warnings,
+                },
+            )
+        return result
+
     async def _prepare_narrative_context(
         self,
         chapter_id: uuid.UUID,
         *,
         force: bool = False,
-    ) -> dict[str, Any]:
-        runtime = await StoryRuntimeEngine(self.db).load(chapter_id=chapter_id, book_id=(await self._chapter_book_id(chapter_id)), rebuild=force)
-        scene_plan = await ScenePlanner(self.db, self.router).plan(chapter_id, runtime.state_data, force=force)
-        beat_plan = await BeatPlanner(self.db, self.router).plan(chapter_id, runtime.state_data, scene_plan, force=force)
-        gate = await ConsistencyGate(self.db, self.router).validate(
+    ) -> NarrativePrepareResult:
+        ctx = await self.memory.build_context(
+            (await self._chapter_book_id(chapter_id)),
             chapter_id,
-            runtime.state_data,
-            scene_plan,
-            beat_plan,
-            force=force,
         )
-        if gate.status == "blocking" and not force:
-            scene_plan = await ScenePlanner(self.db, self.router).plan(chapter_id, runtime.state_data, force=True)
-            beat_plan = await BeatPlanner(self.db, self.router).plan(chapter_id, runtime.state_data, scene_plan, force=True)
-            gate = await ConsistencyGate(self.db, self.router).validate(
-                chapter_id,
-                runtime.state_data,
-                scene_plan,
-                beat_plan,
-                force=True,
-            )
-        if gate.status == "blocking":
-            issues = [i for i in (gate.report_data or {}).get("issues", []) if i.get("severity") == "block"]
-            raise NarrativeGateBlockedError(issues)
-        fs_graph = (runtime.state_data or {}).get("foreshadow_graph") or {}
-        return {
-            "runtime_state": json.dumps(runtime.state_data or {}, ensure_ascii=False)[:24000],
-            "scene_plan": json.dumps(scene_plan.plan_data or {}, ensure_ascii=False),
-            "beat_plan": json.dumps(beat_plan.plan_data or {}, ensure_ascii=False),
-            "gate_report": json.dumps(gate.report_data or {}, ensure_ascii=False),
-            "arc_recommendations": json.dumps((runtime.state_data or {}).get("arc_recommendations") or [], ensure_ascii=False),
-            "foreshadow_recommendations": json.dumps(fs_graph.get("recommendations") or [], ensure_ascii=False),
-        }
+        return await prepare_narrative_context(
+            self.db,
+            self.router,
+            chapter_id,
+            force=force,
+            critical_foreshadowings=ctx.critical.get("foreshadowings"),
+        )
 
     async def _chapter_book_id(self, chapter_id: uuid.UUID) -> uuid.UUID:
         result = await self.db.execute(select(Chapter.book_id).where(Chapter.id == chapter_id))
@@ -387,7 +465,7 @@ class GenerationService:
         run = await self._latest_stream_run(chapter_id)
         if run:
             run.status = "completed"
-            run.raw_llm_json = parsed.model_dump()
+            run.raw_llm_json = _dump_result_for_jsonb(parsed)
             run.model_id = run.model_id or "stream"
         await apply_generation_result(
             self.db,
@@ -409,3 +487,7 @@ class GenerationService:
             .limit(1)
         )
         return result.scalar_one_or_none()
+
+
+# Re-export for routers that catch narrative gate blocks
+__all__ = ["GenerationService", "NarrativeGateBlockedError"]

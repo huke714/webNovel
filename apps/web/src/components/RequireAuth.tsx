@@ -46,7 +46,7 @@ export function RequireAuth({ children, roles, permissions = [] }: Props) {
             你当前身份为「{roleLabel(user.role)}」。访问该页面需要{" "}
             {roles?.length ? roles.map(roleLabel).join(" / ") : "更高权限"}。
           </p>
-          <Link href="/dashboard" className="btn btn-primary">
+          <Link href="/" className="btn btn-primary">
             返回工作台
           </Link>
         </div>

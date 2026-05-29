@@ -60,10 +60,15 @@
 （无）
 {% endfor %}
 
+{% if not narrative_context %}
 ### 人物当前状态
 {% for s in character_states %}
 - [{{ s.character_id }}] {{ s.name }}：{{ s.state_json }}
 {% endfor %}
+{% else %}
+### 人物当前状态
+（已并入上方 Narrative State Engine 运行时摘要，此处从略）
+{% endif %}
 
 ## 近期章节摘要（短程记忆）
 {% for summary in recent_summaries %}

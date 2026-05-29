@@ -12,6 +12,7 @@ from app.services.character_graph import (
     build_seed_graph,
     coerce_character_graph_data,
     get_latest_snapshot,
+    graph_to_storable_dict,
 )
 from webnovel_shared.schemas import (
     CharacterGraphCorrectionCreate,
@@ -88,7 +89,7 @@ async def get_character_graph(
     snap = CharacterGraphSnapshot(
         book_id=book_id,
         chapter_order=0,
-        graph_data=graph.model_dump(),
+        graph_data=graph_to_storable_dict(graph),
         source="seed",
     )
     db.add(snap)

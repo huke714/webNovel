@@ -78,7 +78,6 @@ async function proxyRequest(req: NextRequest, pathSegments: string[]) {
     const buf = await req.arrayBuffer();
     if (buf.byteLength > 0) {
       body = buf;
-      headers.set("content-length", String(buf.byteLength));
     }
   }
 

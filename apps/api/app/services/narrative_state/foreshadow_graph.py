@@ -88,9 +88,12 @@ async def build_foreshadow_graph_data(
                     "urgency": urgency,
                 }
             )
+    open_nodes = [n for n in nodes if n.get("status") == "open"]
     return {
         "chapter_order": current_order,
         "nodes": nodes,
+        "open": open_nodes,
+        "open_foreshadowings": open_nodes,
         "edges": edges,
         "overdue": overdue,
         "recommendations": recommendations[:8],

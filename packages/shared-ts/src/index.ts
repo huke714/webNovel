@@ -266,6 +266,9 @@ export type ChapterGenerationMeta = {
   narrative_state_mutation_applied?: boolean;
   narrative_state_mutation_applied_at?: string | null;
   narrative_state_post_check?: Record<string, unknown>;
+  scene_plan_id?: string;
+  beat_plan_id?: string;
+  generation_run_id?: string;
 };
 
 export type ConsistencyIssue = {
@@ -372,6 +375,83 @@ export type Foreshadowing = {
   importance: string;
   planted_chapter_id: string | null;
   resolved_chapter_id: string | null;
+};
+
+export type ForeshadowingCreate = {
+  description: string;
+  status?: string;
+  importance?: string;
+  planted_chapter_id?: string | null;
+};
+
+export type ForeshadowingUpdate = {
+  description?: string;
+  status?: string;
+  importance?: string;
+  planted_chapter_id?: string | null;
+  resolved_chapter_id?: string | null;
+};
+
+export type GenerationRunAudit = {
+  id: string;
+  chapter_id: string;
+  status: string;
+  scene_plan_id: string | null;
+  beat_plan_id: string | null;
+  retrieved_memory_ids: string[];
+  injected_foreshadowing: unknown[];
+  prompt_hash: string;
+  model_id: string;
+  token_usage: Record<string, unknown>;
+  created_at: string;
+};
+
+export type AiOperationRun = {
+  id: string;
+  book_id: string;
+  chapter_id?: string | null;
+  generation_run_id?: string | null;
+  operation_type: string;
+  status: string;
+  product_label: string;
+  audit_data: Record<string, unknown>;
+  token_usage: Record<string, unknown>;
+  model_id: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ChapterContextSnapshot = {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  operation_id?: string | null;
+  context_data: Record<string, unknown>;
+  context_hash: string;
+  version: string;
+  created_at: string;
+};
+
+export type NovelDiagnosisReport = {
+  id: string;
+  book_id: string;
+  chapter_id?: string | null;
+  operation_id?: string | null;
+  report_data: Record<string, unknown>;
+  status: string;
+  score: number;
+  created_at: string;
+};
+
+export type ChapterContinuitySnapshot = {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  operation_id?: string | null;
+  chapter_order: number;
+  snapshot_data: Record<string, unknown>;
+  source: string;
+  created_at: string;
 };
 
 export type NarrativeIssue = {

@@ -37,6 +37,7 @@ def _arc_defaults(arc_key: str, arc_name: str, chapter_count: int = 0) -> dict[s
         "dependencies": [],
         "reward_window": 3,
         "arc_key": arc_key,
+        "milestones": [],
     }
 
 
@@ -135,6 +136,25 @@ def validate_arc_rhythm(
                 "source": "deterministic",
             }
         )
+    chapter_order = int((runtime_state.get("chapter") or {}).get("order_index") or 0)
+    for arc in arcs:
+        arc_name = arc.get("arc_name") or arc.get("name") or "弧"
+        for milestone in arc.get("milestones") or []:
+            if not isinstance(milestone, dict):
+                continue
+            required = milestone.get("required_before_chapter_n")
+            if required is None:
+                continue
+            if chapter_order >= int(required) and not milestone.get("completed"):
+                issues.append(
+                    {
+                        "severity": "warn",
+                        "category": "arc.milestone_overdue",
+                        "message": f"剧情弧「{arc_name}」里程碑「{milestone.get('name') or milestone.get('id') or ''}」应在第 {required} 章前完成",
+                        "suggestion": "在 Scene Plan 中安排兑现或更新里程碑状态",
+                        "source": "deterministic",
+                    }
+                )
     return issues
 
 

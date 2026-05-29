@@ -335,6 +335,70 @@ class ConsistencyReport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ChapterContextSnapshot(Base):
+    __tablename__ = "chapter_context_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    book_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("books.id"), index=True)
+    chapter_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("chapters.id"), index=True)
+    operation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ai_operation_runs.id"), nullable=True, index=True
+    )
+    context_data: Mapped[dict] = mapped_column(JSONB, default=dict)
+    context_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    version: Mapped[str] = mapped_column(String(50), default="context-v1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AiOperationRun(Base):
+    __tablename__ = "ai_operation_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    book_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("books.id"), index=True)
+    chapter_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("chapters.id"), nullable=True, index=True)
+    generation_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("generation_runs.id"), nullable=True, index=True
+    )
+    operation_type: Mapped[str] = mapped_column(String(50), index=True)
+    status: Mapped[str] = mapped_column(String(50), default="completed", index=True)
+    product_label: Mapped[str] = mapped_column(String(100), default="")
+    audit_data: Mapped[dict] = mapped_column(JSONB, default=dict)
+    token_usage: Mapped[dict] = mapped_column(JSONB, default=dict)
+    model_id: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class NovelDiagnosisReport(Base):
+    __tablename__ = "novel_diagnosis_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    book_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("books.id"), index=True)
+    chapter_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("chapters.id"), nullable=True, index=True)
+    operation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ai_operation_runs.id"), nullable=True, index=True
+    )
+    report_data: Mapped[dict] = mapped_column(JSONB, default=dict)
+    status: Mapped[str] = mapped_column(String(30), default="completed", index=True)
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChapterContinuitySnapshot(Base):
+    __tablename__ = "chapter_continuity_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    book_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("books.id"), index=True)
+    chapter_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("chapters.id"), index=True)
+    operation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ai_operation_runs.id"), nullable=True, index=True
+    )
+    chapter_order: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    snapshot_data: Mapped[dict] = mapped_column(JSONB, default=dict)
+    source: Mapped[str] = mapped_column(String(50), default="manual_save")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class NarrativeStateEvent(Base):
     __tablename__ = "narrative_state_events"
 
@@ -386,6 +450,12 @@ class GenerationRun(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     chapter_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("chapters.id"))
     status: Mapped[str] = mapped_column(String(50), default="pending")
+    scene_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("scene_plans.id"), nullable=True
+    )
+    beat_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("beat_plans.id"), nullable=True
+    )
     retrieved_memory_ids: Mapped[list] = mapped_column(JSONB, default=list)
     injected_foreshadowing: Mapped[list] = mapped_column(JSONB, default=list)
     raw_llm_json: Mapped[dict] = mapped_column(JSONB, default=dict)

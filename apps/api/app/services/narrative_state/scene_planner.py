@@ -15,6 +15,12 @@ from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 
 
+def _ensure_scene_timeline_indices(plan_data: dict[str, Any]) -> None:
+    for idx, scene in enumerate(plan_data.get("scenes") or [], start=1):
+        if isinstance(scene, dict) and scene.get("timeline_index") is None:
+            scene["timeline_index"] = idx
+
+
 def fallback_scene_plan(chapter: Chapter, runtime_state: dict[str, Any]) -> dict[str, Any]:
     outline = chapter.outline_snapshot or {}
     events = outline.get("core_events") or []
@@ -30,6 +36,7 @@ def fallback_scene_plan(chapter: Chapter, runtime_state: dict[str, Any]) -> dict
         scenes.append(
             {
                 "scene_id": f"scene_{index:02d}",
+                "timeline_index": index,
                 "location": default_location,
                 "goal": str(event),
                 "conflict": outline.get("conflict") or str(event),
@@ -41,7 +48,9 @@ def fallback_scene_plan(chapter: Chapter, runtime_state: dict[str, Any]) -> dict
                 },
             }
         )
-    return {"chapter_order": chapter.order_index, "scenes": scenes, "warnings": []}
+    payload = {"chapter_order": chapter.order_index, "scenes": scenes, "warnings": []}
+    _ensure_scene_timeline_indices(payload)
+    return payload
 
 
 class ScenePlanner:
@@ -103,6 +112,7 @@ class ScenePlanner:
             if isinstance(data, dict) and isinstance(data.get("scenes"), list) and data["scenes"]:
                 data.setdefault("chapter_order", chapter.order_index)
                 data.setdefault("warnings", [])
+                _ensure_scene_timeline_indices(data)
                 return data
         except Exception:
             pass

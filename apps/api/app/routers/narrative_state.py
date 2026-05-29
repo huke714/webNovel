@@ -28,6 +28,30 @@ from webnovel_shared.schemas import (
 router = APIRouter(tags=["narrative-state"])
 
 
+async def _refresh_overview_orms(db: AsyncSession, overview: dict) -> None:
+    """Flush 后 ORM 会 expire；Pydantic 同步读字段会触发 async 懒加载导致 500。"""
+    singles = (
+        overview.get("runtime"),
+        overview.get("latest_timeline"),
+        overview.get("latest_scene_plan"),
+        overview.get("latest_beat_plan"),
+        overview.get("latest_foreshadow_graph"),
+        overview.get("latest_consistency_report"),
+        overview.get("latest_mutation_log"),
+    )
+    for obj in singles:
+        if obj is not None:
+            await db.refresh(obj)
+    for key in ("character_machines", "relationship_states", "arc_states", "recent_events"):
+        for obj in overview.get(key) or []:
+            await db.refresh(obj)
+
+
+async def _overview_out(db: AsyncSession, overview: dict) -> NarrativeStateOverviewOut:
+    await _refresh_overview_orms(db, overview)
+    return NarrativeStateOverviewOut(**overview)
+
+
 async def _get_owned_book(db: AsyncSession, book_id: uuid.UUID, user_id: uuid.UUID) -> Book:
     role_result = await db.execute(select(User.role).where(User.id == user_id))
     query = select(Book).where(Book.id == book_id)
@@ -62,7 +86,7 @@ async def get_narrative_state(
 ):
     await _get_owned_book(db, book_id, user.id)
     overview = await StoryRuntimeEngine(db).overview(book_id, chapter_id)
-    return NarrativeStateOverviewOut(**overview)
+    return await _overview_out(db, overview)
 
 
 @router.post("/books/{book_id}/narrative-state/rebuild", response_model=NarrativeRebuildOut)
@@ -74,6 +98,7 @@ async def rebuild_narrative_state(
     await _get_owned_book(db, book_id, user.id)
     engine = StoryRuntimeEngine(db)
     runtime = await engine.load(book_id, rebuild=True)
+    await db.refresh(runtime)
     overview = await engine.overview(book_id)
     return NarrativeRebuildOut(
         message="Narrative State Engine 已重建",

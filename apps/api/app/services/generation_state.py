@@ -3,7 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from webnovel_shared.schemas import ChapterGenerationMeta, DiagnosisSnapshotMeta
+from webnovel_shared.schemas import (
+    ChapterGenerationMeta,
+    DiagnosisSnapshotMeta,
+    PaceIssue,
+    PaceMetrics,
+)
 
 
 def now_iso() -> str:
@@ -40,6 +45,17 @@ def merge_generation_meta(
     reference_synced_at: str | None = None,
     reference_summary_synced: bool | None = None,
     reference_outline_synced: bool | None = None,
+    scene_plan_id: str | None = None,
+    beat_plan_id: str | None = None,
+    generation_run_id: str | None = None,
+    nse_repair_attempts: int | None = None,
+    narrative_state_version: str | None = None,
+    narrative_state_mutation: dict[str, Any] | None = None,
+    narrative_state_mutation_hash: str | None = None,
+    narrative_state_mutation_applied: bool | None = None,
+    narrative_state_mutation_applied_at: str | None = None,
+    narrative_state_post_check: dict[str, Any] | None = None,
+    graph_sync_failed: bool | None = None,
 ) -> dict[str, Any]:
     meta = coerce_generation_meta(raw)
     if phase is not None:
@@ -69,9 +85,9 @@ def merge_generation_meta(
     if consistency_checked_at is not None:
         meta.consistency_checked_at = consistency_checked_at
     if pace_issues is not None:
-        meta.pace_issues = pace_issues
+        meta.pace_issues = [PaceIssue.model_validate(issue) for issue in pace_issues]
     if pace_metrics is not None:
-        meta.pace_metrics = pace_metrics
+        meta.pace_metrics = PaceMetrics.model_validate(pace_metrics)
     if pace_passed is not None:
         meta.pace_passed = pace_passed
     if pace_auto_fixed is not None:
@@ -99,7 +115,29 @@ def merge_generation_meta(
         meta.reference_summary_synced = reference_summary_synced
     if reference_outline_synced is not None:
         meta.reference_outline_synced = reference_outline_synced
-    dumped = meta.model_dump()
+    if scene_plan_id is not None:
+        meta.scene_plan_id = scene_plan_id
+    if beat_plan_id is not None:
+        meta.beat_plan_id = beat_plan_id
+    if generation_run_id is not None:
+        meta.generation_run_id = generation_run_id
+    if nse_repair_attempts is not None:
+        meta.nse_repair_attempts = nse_repair_attempts
+    if narrative_state_version is not None:
+        meta.narrative_state_version = narrative_state_version
+    if narrative_state_mutation is not None:
+        meta.narrative_state_mutation = narrative_state_mutation
+    if narrative_state_mutation_hash is not None:
+        meta.narrative_state_mutation_hash = narrative_state_mutation_hash
+    if narrative_state_mutation_applied is not None:
+        meta.narrative_state_mutation_applied = narrative_state_mutation_applied
+    if narrative_state_mutation_applied_at is not None:
+        meta.narrative_state_mutation_applied_at = narrative_state_mutation_applied_at
+    if narrative_state_post_check is not None:
+        meta.narrative_state_post_check = narrative_state_post_check
+    if graph_sync_failed is not None:
+        meta.graph_sync_failed = graph_sync_failed
+    dumped = meta.model_dump(mode="json")
     if diagnosis_snapshot is not None and meta.diagnosis_snapshot is not None:
-        dumped["diagnosis_snapshot"] = meta.diagnosis_snapshot.model_dump()
+        dumped["diagnosis_snapshot"] = meta.diagnosis_snapshot.model_dump(mode="json")
     return dumped

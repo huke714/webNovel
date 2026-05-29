@@ -20,3 +20,6 @@ chroma_data/
 .claude/settings.local.json
 docs/小说生成逻辑.md
 docs/AI 长篇小说系统架构升级需求文档（Narrative State Engine）.md
+docs/任物目标.md
+docs/AI长篇小说系统使用说明与架构文档.md
+docs/NSE升级实现计划.md

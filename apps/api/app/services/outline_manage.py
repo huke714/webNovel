@@ -14,6 +14,8 @@ from app.models import (
     Chapter,
     ChapterSummary,
     Character,
+    CharacterGraphCorrection,
+    CharacterGraphSnapshot,
     CharacterRelationshipState,
     CharacterState,
     CharacterStateMachine,
@@ -64,7 +66,13 @@ async def _delete_chapters_and_related(db: AsyncSession, chapter_ids: list[uuid.
     ids = chapter_ids
     await _detach_chapter_references(db, ids)
     await db.execute(delete(StateMutationLog).where(StateMutationLog.chapter_id.in_(ids)))
+    await db.execute(
+        update(NarrativeStateEvent)
+        .where(NarrativeStateEvent.chapter_id.in_(ids))
+        .values(superseded_by_event_id=None)
+    )
     await db.execute(delete(NarrativeStateEvent).where(NarrativeStateEvent.chapter_id.in_(ids)))
+    await db.execute(delete(CharacterGraphSnapshot).where(CharacterGraphSnapshot.chapter_id.in_(ids)))
     await db.execute(delete(BeatPlan).where(BeatPlan.chapter_id.in_(ids)))
     await db.execute(delete(ScenePlan).where(ScenePlan.chapter_id.in_(ids)))
     await db.execute(delete(ConsistencyReport).where(ConsistencyReport.chapter_id.in_(ids)))
@@ -158,7 +166,14 @@ async def purge_book_for_delete(db: AsyncSession, book_id: uuid.UUID) -> None:
     )
     await db.execute(delete(CharacterState).where(CharacterState.character_id.in_(character_ids_subq)))
     await db.execute(delete(CharacterState).where(CharacterState.chapter_id.in_(chapter_ids_subq)))
+    await db.execute(delete(CharacterGraphCorrection).where(CharacterGraphCorrection.book_id == book_id))
+    await db.execute(delete(CharacterGraphSnapshot).where(CharacterGraphSnapshot.book_id == book_id))
     await db.execute(delete(StateMutationLog).where(StateMutationLog.book_id == book_id))
+    await db.execute(
+        update(NarrativeStateEvent)
+        .where(NarrativeStateEvent.book_id == book_id)
+        .values(superseded_by_event_id=None)
+    )
     await db.execute(delete(NarrativeStateEvent).where(NarrativeStateEvent.book_id == book_id))
     await db.execute(delete(BeatPlan).where(BeatPlan.book_id == book_id))
     await db.execute(delete(ScenePlan).where(ScenePlan.book_id == book_id))
@@ -191,6 +206,11 @@ async def purge_book_for_delete(db: AsyncSession, book_id: uuid.UUID) -> None:
 
 async def _delete_book_nse_state(db: AsyncSession, book_id: uuid.UUID) -> None:
     await db.execute(delete(StateMutationLog).where(StateMutationLog.book_id == book_id))
+    await db.execute(
+        update(NarrativeStateEvent)
+        .where(NarrativeStateEvent.book_id == book_id)
+        .values(superseded_by_event_id=None)
+    )
     await db.execute(delete(NarrativeStateEvent).where(NarrativeStateEvent.book_id == book_id))
     await db.execute(delete(BeatPlan).where(BeatPlan.book_id == book_id))
     await db.execute(delete(ScenePlan).where(ScenePlan.book_id == book_id))
@@ -363,13 +383,28 @@ async def delete_chapter_and_renumber(
     db: AsyncSession, book_id: uuid.UUID, chapter_id: uuid.UUID
 ) -> int:
     """删除单章并重排后续章节序号，返回剩余章节数。"""
-    result = await db.execute(
-        select(Chapter).where(Chapter.id == chapter_id, Chapter.book_id == book_id)
-    )
-    ch = result.scalar_one_or_none()
-    if not ch:
+    deleted, remaining = await delete_chapters_batch_and_renumber(db, book_id, [chapter_id])
+    if deleted == 0:
         raise ValueError("Chapter not found")
-
-    await _delete_chapters_and_related(db, [chapter_id])
-    remaining = await renumber_chapters(db, book_id)
     return remaining
+
+
+async def delete_chapters_batch_and_renumber(
+    db: AsyncSession, book_id: uuid.UUID, chapter_ids: list[uuid.UUID]
+) -> tuple[int, int]:
+    """批量删除章节并重排序号，返回 (删除数, 剩余章节数)。"""
+    if not chapter_ids:
+        remaining = await renumber_chapters(db, book_id)
+        return 0, remaining
+
+    unique_ids = list(dict.fromkeys(chapter_ids))
+    result = await db.execute(
+        select(Chapter.id).where(Chapter.book_id == book_id, Chapter.id.in_(unique_ids))
+    )
+    found_ids = [row[0] for row in result.all()]
+    if len(found_ids) != len(unique_ids):
+        raise ValueError("One or more chapters not found")
+
+    await _delete_chapters_and_related(db, found_ids)
+    remaining = await renumber_chapters(db, book_id)
+    return len(found_ids), remaining

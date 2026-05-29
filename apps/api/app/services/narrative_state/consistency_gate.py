@@ -8,12 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import BeatPlan, Chapter, ConsistencyReport, ScenePlan
-from app.services.narrative_state.arc_engine import validate_arc_rhythm
-from app.services.narrative_state.character_machine import validate_character_behavior
 from app.services.narrative_state.event_log import NarrativeStateEventLog, stable_state_hash
-from app.services.narrative_state.relationship_engine import validate_relationship_actions
-from app.services.narrative_state.timeline_engine import validate_timeline
-from app.services.narrative_state.world_validator import validate_scene_beat_integrity, validate_world_rules
+from app.services.narrative_state.hard_rules import build_repair_hints, has_hard_block, run_hard_rules
 from app.services.router_factory import get_model_router
 from app.workflows.output_normalizer import parse_json
 from webnovel_model_router import ModelRouter
@@ -105,61 +101,32 @@ class ConsistencyGate:
         scene_plan: dict[str, Any],
         beat_plan: dict[str, Any],
     ) -> dict[str, Any]:
-        issues = validate_timeline(scene_plan, runtime_state.get("timeline") or {})
-        issues.extend(validate_character_behavior(runtime_state, scene_plan))
-        issues.extend(validate_relationship_actions(runtime_state, scene_plan))
-        issues.extend(validate_arc_rhythm(runtime_state, scene_plan))
-        issues.extend(validate_world_rules(runtime_state, scene_plan, beat_plan))
-        issues.extend(validate_scene_beat_integrity(runtime_state, scene_plan, beat_plan))
-        issues.extend(self._relationship_issues(runtime_state, scene_plan))
-        if not beat_plan.get("beats"):
-            issues.append(
-                {
-                    "severity": "block",
-                    "category": "beat.empty",
-                    "message": "Beat Plan 为空，无法保证动作链连续",
-                    "suggestion": "重新生成 Beat Plan",
-                    "source": "deterministic",
-                }
-            )
-        llm_report = await self._llm_validate(runtime_state, scene_plan, beat_plan)
-        for item in llm_report.get("issues") or []:
-            if isinstance(item, dict):
-                issues.append({**item, "source": item.get("source") or "llm"})
+        book = await self._book(chapter.book_id)
+        issues = run_hard_rules(
+            runtime_state,
+            scene_plan,
+            beat_plan,
+            book_metadata=book.metadata_ or {},
+        )
+        llm_report: dict[str, Any] = {}
+        if not has_hard_block(issues):
+            llm_report = await self._llm_validate(runtime_state, scene_plan, beat_plan)
+            for item in llm_report.get("issues") or []:
+                if isinstance(item, dict):
+                    issues.append({**item, "source": item.get("source") or "llm"})
         return {
             "chapter_order": chapter.order_index,
             "issues": issues,
+            "repair_hints": build_repair_hints(issues),
             "rewrite_instructions": llm_report.get("rewrite_instructions") or [],
             "downgrade_strategy": llm_report.get("downgrade_strategy") or "",
         }
 
-    def _relationship_issues(
-        self,
-        runtime_state: dict[str, Any],
-        scene_plan: dict[str, Any],
-    ) -> list[dict[str, Any]]:
-        issues: list[dict[str, Any]] = []
-        rels = runtime_state.get("relationships") or []
-        hostile_pairs = {
-            tuple(sorted([r.get("source", ""), r.get("target", "")]))
-            for r in rels
-            if int(r.get("hostility") or 0) >= 75
-        }
-        for scene in scene_plan.get("scenes") or []:
-            participants = [str(p) for p in scene.get("participants") or []]
-            for idx, left in enumerate(participants):
-                for right in participants[idx + 1 :]:
-                    if tuple(sorted([left, right])) in hostile_pairs and "合作" in str(scene.get("goal", "")):
-                        issues.append(
-                            {
-                                "severity": "warn",
-                                "category": "relationship.hostile_collaboration",
-                                "message": f"{left} 与 {right} 敌意较高，本场景合作需要铺垫",
-                                "suggestion": "增加利益交换、第三方压力或试探节拍",
-                                "source": "deterministic",
-                            }
-                        )
-        return issues
+    async def _book(self, book_id: uuid.UUID) -> Any:
+        from app.models import Book
+
+        result = await self.db.execute(select(Book).where(Book.id == book_id))
+        return result.scalar_one()
 
     async def _llm_validate(
         self,

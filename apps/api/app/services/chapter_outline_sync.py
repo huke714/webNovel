@@ -91,12 +91,14 @@ async def sync_chapter_outline_from_content(
     emotion_curve = [str(x) for x in (data.get("emotion_curve") or []) if str(x).strip()]
     shuangdian = str(data.get("shuangdian_type") or "").strip()
 
-    snapshot = dict(chapter.outline_snapshot or {})
-    if core_events:
+    previous = dict(chapter.outline_snapshot or {})
+    locked = {str(k) for k in (previous.get("locked_fields") or [])}
+    snapshot = dict(previous)
+    if core_events and "core_events" not in locked:
         snapshot["core_events"] = core_events
-    if emotion_curve:
+    if emotion_curve and "emotion_curve" not in locked:
         snapshot["emotion_curve"] = emotion_curve
-    if shuangdian:
+    if shuangdian and "shuangdian_type" not in locked:
         snapshot["shuangdian_type"] = shuangdian
     snapshot = enrich_outline_with_chapter_card(
         book,

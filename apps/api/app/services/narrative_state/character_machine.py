@@ -4,6 +4,7 @@ import uuid
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Book, Chapter, Character, CharacterState, CharacterStateMachine
@@ -66,14 +67,26 @@ async def ensure_character_machines(
         )
         machine = result.scalar_one_or_none()
         if not machine:
-            machine = CharacterStateMachine(
-                book_id=book.id,
-                character_id=character.id,
-                state_data=default_machine_state(character),
-                transition_rules=list(DEFAULT_TRANSITIONS),
+            stmt = (
+                insert(CharacterStateMachine)
+                .values(
+                    book_id=book.id,
+                    character_id=character.id,
+                    state_data=default_machine_state(character),
+                    transition_rules=list(DEFAULT_TRANSITIONS),
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["book_id", "character_id"]
+                )
             )
-            db.add(machine)
-            await db.flush()
+            await db.execute(stmt)
+            result = await db.execute(
+                select(CharacterStateMachine).where(
+                    CharacterStateMachine.book_id == book.id,
+                    CharacterStateMachine.character_id == character.id,
+                )
+            )
+            machine = result.scalar_one()
         machines.append(machine)
     return machines
 

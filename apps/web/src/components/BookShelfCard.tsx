@@ -61,7 +61,7 @@ export function BookShelfCard({ book, onChanged }: Props) {
   };
 
   return (
-    <li className="card book-card">
+    <li className="book-shelf-card card">
       <ActionStatusBar status={action.status} onDismiss={action.clear} />
       {editing ? (
         <div className="form-stack">
@@ -89,26 +89,22 @@ export function BookShelfCard({ book, onChanged }: Props) {
         </div>
       ) : (
         <>
-          <Link href={`/books/${book.id}?tab=write`} className="book-card-main">
+          <div className="book-card-main">
             <h3 className="book-card-title">{book.title}</h3>
-            <p className="book-card-logline">
-              {book.logline || "暂无梗概"}
-            </p>
+            <p className="book-card-logline">{book.logline || "暂无梗概"}</p>
             <span className="book-card-genre">{book.genre}</span>
-          </Link>
-          <div
-            className="book-card-actions"
-            onClick={(e) => e.preventDefault()}
-          >
-            <Link href={`/books/${book.id}?tab=outline`} className="btn btn-ghost btn-sm">
-              大纲
+          </div>
+          <div className="book-card-actions" onClick={(e) => e.preventDefault()}>
+            <Link href={`/books/${book.id}`} className="btn btn-primary btn-sm">
+              继续写
             </Link>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={busy}
-              onClick={() => setEditing(true)}
-            >
+            <Link href={`/books/${book.id}/structure`} className="btn btn-ghost btn-sm">
+              结构
+            </Link>
+            <Link href={`/books/${book.id}/bible`} className="btn btn-ghost btn-sm">
+              设定
+            </Link>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing(true)}>
               编辑
             </button>
             <BusyButton

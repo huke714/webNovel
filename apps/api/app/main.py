@@ -9,6 +9,7 @@ from app.services.ai_config_store import load_on_startup
 from app.routers import (
     admin,
     ai,
+    authoring,
     auth,
     books,
     chapters,
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(ai.router)
+    app.include_router(authoring.router)
     app.include_router(auth.router)
     app.include_router(books.router)
     app.include_router(chapters.router)

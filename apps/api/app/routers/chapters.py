@@ -13,7 +13,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.auth import get_current_user
 from app.database import async_session_factory, get_db
-from app.models import Book, Chapter, User
+from app.models import Book, Chapter, GenerationRun, User
 from app.services.book_export import build_chapter_export, content_disposition_attachment
 from app.services.chapter_clear import clear_chapter_content_and_sync
 from app.services.chapter_reference_sync import sync_chapter_reference_after_save
@@ -21,6 +21,7 @@ from app.services.chapter_outline_sync import sync_chapter_outline_from_content
 from app.services.peer_review import review_chapter, synthesize_creator_interpretation
 from app.services.chapter_diagnosis import ChapterDiagnosisService
 from app.services.chapter_diagnosis.issue_utils import (
+    compute_health_score,
     diagnosis_to_consistency,
     diagnosis_to_pace,
     issues_from_meta,
@@ -36,6 +37,12 @@ from app.services.memory import MemoryService
 from app.services.polish import PolishService
 from app.services.quality_evaluator import QualityEvaluator
 from app.services.novel_rule_engine import enrich_outline_with_chapter_card, get_novel_config
+from app.services.workbench_records import (
+    create_ai_operation,
+    save_context_snapshot,
+    save_continuity_snapshot,
+    save_diagnosis_report,
+)
 from webnovel_shared.schemas import (
     ChapterGenerateRequest,
     ChapterGenerateResult,
@@ -62,6 +69,7 @@ from webnovel_shared.schemas import (
     DiagnosisFixRequest,
     DiagnosisInsight,
     DiagnosisReportOut,
+    GenerationRunOut,
 )
 
 router = APIRouter(tags=["chapters"])
@@ -131,8 +139,10 @@ async def update_chapter(
     ch = await _get_chapter_owned(db, chapter_id, user.id)
     if "title" in body:
         ch.title = body["title"]
+    content_changed = False
     if "content" in body:
         ch.content = body["content"]
+        content_changed = True
     if "outline_snapshot" in body:
         book_r = await db.execute(select(Book).where(Book.id == ch.book_id))
         book = book_r.scalar_one()
@@ -146,9 +156,17 @@ async def update_chapter(
     reference_sync: ChapterReferenceSyncOut | None = None
     has_body = bool((ch.content or "").strip())
 
+    if content_changed and has_body:
+        try:
+            await MemoryService(db).reindex_chapter_memory(chapter_id)
+        except Exception as e:
+            logger.warning("chapter memory reindex after save failed chapter_id=%s: %s", chapter_id, e)
+
+    diagnosis_payload = None
     if check_consistency and has_body:
         diagnosis = ChapterDiagnosisService(db)
-        await diagnosis.run_and_persist(ch, ch.book_id, chapter_id, ch.content)
+        issues, metrics, summary = await diagnosis.run_and_persist(ch, ch.book_id, chapter_id, ch.content)
+        diagnosis_payload = (issues, metrics, summary)
     elif sync_reference and has_body:
         try:
             result = await sync_chapter_reference_after_save(db, chapter_id)
@@ -162,6 +180,34 @@ async def update_chapter(
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"保存后同步参考信息失败：{e}") from e
         await db.refresh(ch)
+
+    if content_changed and has_body:
+        try:
+            async with db.begin_nested():
+                operation = await create_ai_operation(
+                    db,
+                    book_id=ch.book_id,
+                    chapter_id=ch.id,
+                    operation_type="manual_save",
+                    product_label="手写保存",
+                    audit_data={"check_consistency": check_consistency, "sync_reference": sync_reference},
+                )
+                await save_context_snapshot(db, ch, operation=operation, source="manual_save")
+                await save_continuity_snapshot(db, ch, operation=operation, source="manual_save")
+                if diagnosis_payload:
+                    issues, metrics, summary = diagnosis_payload
+                    await save_diagnosis_report(
+                        db,
+                        ch,
+                        issues=issues,
+                        metrics=metrics,
+                        summary=summary,
+                        score=compute_health_score(issues),
+                        operation=operation,
+                        extra={"source": "manual_save"},
+                    )
+        except Exception as e:
+            logger.warning("workbench product snapshot after save failed chapter_id=%s: %s", chapter_id, e)
 
     await db.flush()
     await db.refresh(ch)
@@ -591,7 +637,13 @@ async def generate_chapter(
     except NarrativeGateBlockedError as e:
         raise HTTPException(
             status_code=409,
-            detail={"type": "narrative_gate_blocked", "message": str(e), "issues": e.issues},
+            detail={
+                "type": "narrative_gate_blocked",
+                "message": str(e),
+                "issues": e.issues,
+                "repair_hints": e.repair_hints,
+                "repair_attempts": e.repair_attempts,
+            },
         ) from e
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
@@ -669,7 +721,13 @@ async def regenerate_chapter(
     except NarrativeGateBlockedError as e:
         raise HTTPException(
             status_code=409,
-            detail={"type": "narrative_gate_blocked", "message": str(e), "issues": e.issues},
+            detail={
+                "type": "narrative_gate_blocked",
+                "message": str(e),
+                "issues": e.issues,
+                "repair_hints": e.repair_hints,
+                "repair_attempts": e.repair_attempts,
+            },
         ) from e
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
@@ -767,6 +825,45 @@ async def analytics(
     return await svc.analytics(chapter_id, ch.content or "")
 
 
+@router.get("/chapters/{chapter_id}/generation-runs/latest", response_model=GenerationRunOut)
+async def latest_generation_run(
+    chapter_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_chapter_owned(db, chapter_id, user.id)
+    result = await db.execute(
+        select(GenerationRun)
+        .where(GenerationRun.chapter_id == chapter_id)
+        .order_by(GenerationRun.created_at.desc())
+        .limit(1)
+    )
+    run = result.scalar_one_or_none()
+    if not run:
+        raise HTTPException(status_code=404, detail="No generation run found")
+    return _generation_run_out(run)
+
+
+@router.get("/chapters/{chapter_id}/generation-runs/{run_id}", response_model=GenerationRunOut)
+async def get_generation_run(
+    chapter_id: uuid.UUID,
+    run_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_chapter_owned(db, chapter_id, user.id)
+    result = await db.execute(
+        select(GenerationRun).where(
+            GenerationRun.id == run_id,
+            GenerationRun.chapter_id == chapter_id,
+        )
+    )
+    run = result.scalar_one_or_none()
+    if not run:
+        raise HTTPException(status_code=404, detail="Generation run not found")
+    return _generation_run_out(run)
+
+
 async def _assert_book(db: AsyncSession, book_id: uuid.UUID, user_id: uuid.UUID) -> None:
     role_result = await db.execute(select(User.role).where(User.id == user_id))
     query = select(Book).where(Book.id == book_id)
@@ -787,6 +884,22 @@ async def _get_chapter_owned(db: AsyncSession, chapter_id: uuid.UUID, user_id: u
     if not ch:
         raise HTTPException(404, "Chapter not found")
     return ch
+
+
+def _generation_run_out(run: GenerationRun) -> GenerationRunOut:
+    return GenerationRunOut(
+        id=run.id,
+        chapter_id=run.chapter_id,
+        status=run.status,
+        scene_plan_id=run.scene_plan_id,
+        beat_plan_id=run.beat_plan_id,
+        retrieved_memory_ids=[str(x) for x in (run.retrieved_memory_ids or [])],
+        injected_foreshadowing=list(run.injected_foreshadowing or []),
+        prompt_hash=run.prompt_hash or "",
+        model_id=run.model_id or "",
+        token_usage=run.token_usage or {},
+        created_at=run.created_at,
+    )
 
 
 def _chapter_out(ch: Chapter) -> ChapterOut:

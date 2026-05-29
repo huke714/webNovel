@@ -32,6 +32,7 @@ from webnovel_shared.schemas import (
     StyleBootstrapRequest,
     StyleProfileOut,
     WorldSettingOut,
+    WorldSettingUpdate,
 )
 from app.services.book_export import (
     build_book_export,
@@ -496,6 +497,38 @@ async def generate_world(
             key_rules=data.get("key_rules", []),
         )
         db.add(ws)
+    await db.flush()
+    return WorldSettingOut(
+        id=ws.id,
+        book_id=ws.book_id,
+        era_background=ws.era_background,
+        power_system=ws.power_system,
+        factions=ws.factions,
+        key_rules=ws.key_rules,
+    )
+
+
+@router.patch("/{book_id}/world", response_model=WorldSettingOut)
+async def update_world(
+    book_id: uuid.UUID,
+    body: WorldSettingUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_book(db, book_id, user.id)
+    result = await db.execute(select(WorldSetting).where(WorldSetting.book_id == book_id))
+    ws = result.scalar_one_or_none()
+    if not ws:
+        ws = WorldSetting(book_id=book_id)
+        db.add(ws)
+    if body.era_background is not None:
+        ws.era_background = body.era_background
+    if body.power_system is not None:
+        ws.power_system = body.power_system
+    if body.factions is not None:
+        ws.factions = body.factions
+    if body.key_rules is not None:
+        ws.key_rules = body.key_rules
     await db.flush()
     return WorldSettingOut(
         id=ws.id,

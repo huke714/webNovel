@@ -15,10 +15,32 @@ from webnovel_prompts import PromptTemplate, render_template
 from webnovel_shared.constants import TaskType
 
 
+def _ensure_scene_timeline_indices(plan_data: dict[str, Any]) -> None:
+    for idx, scene in enumerate(plan_data.get("scenes") or [], start=1):
+        if isinstance(scene, dict) and scene.get("timeline_index") is None:
+            scene["timeline_index"] = idx
+
+
+def _ensure_beat_timeline_indices(plan_data: dict[str, Any], scene_plan: dict[str, Any]) -> None:
+    scene_indices = {
+        str(s.get("scene_id") or ""): int(s.get("timeline_index") or i)
+        for i, s in enumerate(scene_plan.get("scenes") or [], start=1)
+        if isinstance(s, dict)
+    }
+    for beat in plan_data.get("beats") or []:
+        if not isinstance(beat, dict):
+            continue
+        if beat.get("timeline_index") is None:
+            sid = str(beat.get("scene_id") or "")
+            beat["timeline_index"] = scene_indices.get(sid, beat.get("index") or 1)
+
+
 def fallback_beat_plan(chapter: Chapter, scene_plan: dict[str, Any]) -> dict[str, Any]:
+    _ensure_scene_timeline_indices(scene_plan)
     beats = []
     for scene in scene_plan.get("scenes") or []:
         scene_id = scene.get("scene_id") or "scene_01"
+        tidx = scene.get("timeline_index") or len(beats) + 1
         goal = scene.get("goal") or "推进目标"
         conflict = scene.get("conflict") or "制造冲突"
         for beat, purpose, delta in [
@@ -29,13 +51,16 @@ def fallback_beat_plan(chapter: Chapter, scene_plan: dict[str, Any]) -> dict[str
             beats.append(
                 {
                     "scene_id": scene_id,
+                    "timeline_index": tidx,
                     "index": len(beats) + 1,
                     "beat": beat,
                     "purpose": purpose,
                     "state_delta_hint": delta,
                 }
             )
-    return {"chapter_order": chapter.order_index, "beats": beats, "warnings": []}
+    payload = {"chapter_order": chapter.order_index, "beats": beats, "warnings": []}
+    _ensure_beat_timeline_indices(payload, scene_plan)
+    return payload
 
 
 class BeatPlanner:
@@ -102,6 +127,7 @@ class BeatPlanner:
             if isinstance(data, dict) and isinstance(data.get("beats"), list) and data["beats"]:
                 data.setdefault("chapter_order", chapter.order_index)
                 data.setdefault("warnings", [])
+                _ensure_beat_timeline_indices(data, scene_plan)
                 return data
         except Exception:
             pass

@@ -7,6 +7,7 @@ import {
   persistAuth,
   type AuthResponse,
 } from "@/lib/auth";
+import { isRetryableError, withExponentialBackoff } from "@/lib/retry";
 
 // 浏览器走 Next 同源代理 /api，避免 CORS；也可设 NEXT_PUBLIC_API_URL 直连后端
 const API_BASE =
@@ -103,7 +104,7 @@ function isAuthEndpoint(url = ""): boolean {
 function redirectToLogin() {
   if (typeof window === "undefined") return;
   const { pathname, search } = window.location;
-  if (pathname === "/login" || pathname === "/register") return;
+  if (pathname === "/login") return;
   const next = encodeURIComponent(`${pathname}${search}`);
   window.location.assign(`/login?next=${next}`);
 }
@@ -165,30 +166,55 @@ http.interceptors.response.use(
   }
 );
 
+async function requestOnce<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await http.request<T>({
+    url: path,
+    method: options.method || "GET",
+    data: options.body,
+    signal:
+      options.signal ??
+      (typeof AbortSignal.timeout === "function" && isLongRunningPath(path)
+        ? AbortSignal.timeout(LONG_RUNNING_MS)
+        : undefined),
+    timeout: isLongRunningPath(path) ? LONG_RUNNING_MS : 0,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers as RawAxiosRequestHeaders | undefined),
+    },
+  });
+  return res.data;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || "GET").toUpperCase();
+  const canRetry = method === "GET" || method === "HEAD";
   try {
-    const res = await http.request<T>({
-      url: path,
-      method: options.method || "GET",
-      data: options.body,
-      signal:
-        options.signal ??
-        (typeof AbortSignal.timeout === "function" && isLongRunningPath(path)
-          ? AbortSignal.timeout(LONG_RUNNING_MS)
-          : undefined),
-      timeout: isLongRunningPath(path) ? LONG_RUNNING_MS : 0,
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers as RawAxiosRequestHeaders | undefined),
-      },
-    });
-    return res.data;
+    if (!canRetry) return await requestOnce<T>(path, options);
+    return await withExponentialBackoff(() => requestOnce<T>(path, options), { maxAttempts: 3 });
   } catch (e) {
-    if (axios.isAxiosError(e) && e.response) {
-      throw errorFromPayload(e.response.status, e.response.statusText, e.response.data);
+    if (axios.isAxiosError(e)) {
+      if (e.response) {
+        const err = errorFromPayload(e.response.status, e.response.statusText, e.response.data);
+        (err as Error & { status?: number }).status = e.response.status;
+        throw err;
+      }
+      if (isRetryableError(e)) throw e;
     }
     throw e;
   }
+}
+
+async function readResponsePayload(data: unknown): Promise<unknown> {
+  if (data instanceof Blob) {
+    const text = await data.text();
+    if (!text.trim()) return text;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return text;
+    }
+  }
+  return data;
 }
 
 function parseContentDispositionFilename(header: string | null): string | null {
@@ -215,11 +241,16 @@ export async function apiDownload(
     res = await http.get<Blob>(path, { responseType: "blob", timeout: isLongRunningPath(path) ? LONG_RUNNING_MS : 0 });
   } catch (e) {
     if (axios.isAxiosError(e) && e.response) {
-      throw errorFromPayload(e.response.status, e.response.statusText, e.response.data);
+      const payload = await readResponsePayload(e.response.data);
+      throw errorFromPayload(e.response.status, e.response.statusText, payload);
     }
     throw e;
   }
   const blob = res.data;
+  if (blob.type.includes("json")) {
+    const payload = await readResponsePayload(blob);
+    throw errorFromPayload(res.status, res.statusText, payload);
+  }
   const filename =
     parseContentDispositionFilename(String(res.headers["content-disposition"] || "")) || fallbackFilename;
   const url = URL.createObjectURL(blob);
