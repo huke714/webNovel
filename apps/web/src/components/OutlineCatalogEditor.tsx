@@ -5,6 +5,8 @@ import type { Chapter } from "@webnovel/shared";
 import { api } from "@/lib/api";
 import { BusyButton } from "@/components/ActionStatus";
 import { chapterLabel } from "@/components/ChapterNavigator";
+import { chapterHasContent } from "@/lib/chapterContent";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 type OutlineSnap = {
   core_events?: string[];
@@ -82,13 +84,16 @@ type Props = {
 };
 
 export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapter, disabled }: Props) {
+  const confirm = useConfirm();
   const sorted = useMemo(
     () => [...chapters].sort((a, b) => a.order_index - b.order_index),
     [chapters]
   );
-  const generated = sorted.filter((c) => (c.content || "").trim()).length;
+  const generated = sorted.filter((c) => chapterHasContent(c)).length;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [listBusy, setListBusy] = useState<string | null>(null);
   const [selectMode, setSelectMode] = useState(false);
@@ -102,6 +107,33 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
   const cancelEdit = () => {
     setEditingId(null);
     setDraft(null);
+  };
+
+  const cancelRename = () => {
+    setRenamingId(null);
+    setRenameDraft("");
+  };
+
+  const startRename = (ch: Chapter) => {
+    if (disabled || selectMode) return;
+    cancelEdit();
+    setRenamingId(ch.id);
+    setRenameDraft(ch.title || "");
+  };
+
+  const saveRename = async (ch: Chapter) => {
+    if (renamingId !== ch.id) return;
+    const title = renameDraft.trim() || `第${ch.order_index}章`;
+    const current = (ch.title || "").trim();
+    cancelRename();
+    if (title === current) return;
+    setBusyId(ch.id);
+    try {
+      await api.patch(`/chapters/${ch.id}`, { title });
+      await onRefresh();
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const saveChapter = async (ch: Chapter) => {
@@ -155,7 +187,14 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
     const msg = hasBody
       ? `删除「${chapterLabel(ch)}」将同时移除正文与相关记录，确定？`
       : `确定删除「${chapterLabel(ch)}」？`;
-    if (!confirm(msg)) return;
+    if (
+      !(await confirm({
+        title: "删除章节",
+        message: msg,
+        confirmText: "删除章节",
+        tone: "danger",
+      }))
+    ) return;
     setListBusy(`del-${ch.id}`);
     try {
       await api.delete(`/books/${bookId}/outline/chapters/${ch.id}`);
@@ -182,6 +221,14 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
 
   const selectAll = () => setSelectedIds(new Set(sorted.map((c) => c.id)));
 
+  const invertSelection = () => {
+    const next = new Set<string>();
+    for (const c of sorted) {
+      if (!selectedIds.has(c.id)) next.add(c.id);
+    }
+    setSelectedIds(next);
+  };
+
   const clearSelection = () => setSelectedIds(new Set());
 
   const exitSelectMode = () => {
@@ -193,12 +240,19 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
     const ids = [...selectedIds];
     if (!ids.length) return;
     const picked = sorted.filter((c) => selectedIds.has(c.id));
-    const withBody = picked.filter((c) => (c.content || "").trim()).length;
+    const withBody = picked.filter((c) => chapterHasContent(c)).length;
     const msg =
       withBody > 0
         ? `将删除 ${picked.length} 章（其中 ${withBody} 章含正文），并移除相关记录，确定？`
         : `确定删除选中的 ${picked.length} 章？`;
-    if (!confirm(msg)) return;
+    if (
+      !(await confirm({
+        title: "批量删除章节",
+        message: msg,
+        confirmText: "删除选中",
+        tone: "danger",
+      }))
+    ) return;
     setListBusy("batch-del");
     try {
       await api.post(`/books/${bookId}/outline/chapters/batch-delete`, {
@@ -235,37 +289,44 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
     <div className="outline-catalog">
       <div className="outline-catalog-head">
         <p className="outline-catalog-summary">
-          共 {sorted.length} 章 · 已写正文 {generated} 章 · 可编辑标题、情节点与章节推进卡
+          共 {sorted.length} 章 · 已写正文 {generated} 章 · 双击标题可快速改名，或点编辑修改推进卡
         </p>
         <div className="outline-catalog-head-actions">
           {selectMode ? (
-            <>
+            <div className="outline-catalog-toolbar-group">
               <span className="outline-catalog-select-meta">
                 已选 {selectedIds.size} / {sorted.length}
               </span>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ fontSize: "0.78rem" }}
-                disabled={disabled || !!listBusy || !!editingId}
-                onClick={selectAll}
-              >
-                全选
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ fontSize: "0.78rem" }}
-                disabled={disabled || !!listBusy || !!editingId || selectedIds.size === 0}
-                onClick={clearSelection}
-              >
-                清空
-              </button>
+              <div className="outline-catalog-btn-group" role="group" aria-label="选择操作">
+                <button
+                  type="button"
+                  className="outline-catalog-tool-btn"
+                  disabled={disabled || !!listBusy || !!editingId || !!renamingId}
+                  onClick={selectAll}
+                >
+                  全选
+                </button>
+                <button
+                  type="button"
+                  className="outline-catalog-tool-btn"
+                  disabled={disabled || !!listBusy || !!editingId || !!renamingId}
+                  onClick={invertSelection}
+                >
+                  反选
+                </button>
+                <button
+                  type="button"
+                  className="outline-catalog-tool-btn"
+                  disabled={disabled || !!listBusy || !!editingId || !!renamingId || selectedIds.size === 0}
+                  onClick={clearSelection}
+                >
+                  清空
+                </button>
+              </div>
               <BusyButton
                 type="button"
-                className="btn btn-ghost outline-catalog-btn is-danger"
-                style={{ fontSize: "0.78rem" }}
-                disabled={disabled || !!listBusy || !!editingId || selectedIds.size === 0}
+                className="outline-catalog-tool-btn is-danger"
+                disabled={disabled || !!listBusy || !!editingId || !!renamingId || selectedIds.size === 0}
                 busy={listBusy === "batch-del"}
                 busyLabel="删除中…"
                 onClick={deleteSelectedChapters}
@@ -274,20 +335,18 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
               </BusyButton>
               <button
                 type="button"
-                className="btn btn-ghost"
-                style={{ fontSize: "0.78rem" }}
+                className="outline-catalog-tool-btn"
                 disabled={disabled || !!listBusy}
                 onClick={exitSelectMode}
               >
                 取消
               </button>
-            </>
+            </div>
           ) : (
             <button
               type="button"
-              className="btn btn-ghost"
-              style={{ fontSize: "0.78rem" }}
-              disabled={disabled || !!listBusy || !!editingId}
+              className="outline-catalog-tool-btn"
+              disabled={disabled || !!listBusy || !!editingId || !!renamingId}
               onClick={() => setSelectMode(true)}
             >
               批量选择
@@ -295,9 +354,8 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
           )}
           <BusyButton
             type="button"
-            className="btn btn-ghost"
-            style={{ fontSize: "0.78rem" }}
-            disabled={disabled || !!listBusy || !!editingId || selectMode}
+            className="btn btn-primary outline-catalog-add-btn"
+            disabled={disabled || !!listBusy || !!editingId || !!renamingId || selectMode}
             busy={listBusy === "add"}
             busyLabel="添加中…"
             onClick={() => addChapter(sorted[sorted.length - 1]?.order_index ?? null)}
@@ -336,7 +394,35 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
                   ) : null}
                   <span className="chapter-outline-row-idx">{ch.order_index}</span>
                   <div className="chapter-outline-row-main">
-                    <span className="chapter-outline-row-title">{chapterLabel(ch)}</span>
+                    {renamingId === ch.id ? (
+                      <input
+                        type="text"
+                        className="outline-catalog-title-input"
+                        value={renameDraft}
+                        autoFocus
+                        disabled={disabled || rowBusy}
+                        placeholder={`第${ch.order_index}章`}
+                        aria-label="章节标题"
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onBlur={() => void saveRename(ch)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          } else if (e.key === "Escape") {
+                            cancelRename();
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span
+                        className="chapter-outline-row-title outline-catalog-title-editable"
+                        title="双击修改标题"
+                        onDoubleClick={() => startRename(ch)}
+                      >
+                        {chapterLabel(ch)}
+                      </span>
+                    )}
                     <span className="chapter-outline-row-meta">
                       {[snap.shuangdian_type, snap.conflict, snap.hook, (snap.core_events || []).slice(0, 2).join("；")]
                         .filter(Boolean)
@@ -349,27 +435,31 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
                     <span className="chapter-outline-row-meta">仅大纲</span>
                   )}
                   <div className="outline-catalog-actions">
+                    <div className="outline-catalog-btn-group outline-catalog-btn-group--icon" role="group" aria-label="调整顺序">
+                      <button
+                        type="button"
+                        className="outline-catalog-row-btn"
+                        disabled={disabled || rowBusy || idx === 0}
+                        title="上移"
+                        aria-label="上移"
+                        onClick={() => moveChapter(ch, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="outline-catalog-row-btn"
+                        disabled={disabled || rowBusy || idx === sorted.length - 1}
+                        title="下移"
+                        aria-label="下移"
+                        onClick={() => moveChapter(ch, 1)}
+                      >
+                        ↓
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      className="btn btn-ghost outline-catalog-btn"
-                      disabled={disabled || rowBusy || idx === 0}
-                      title="上移"
-                      onClick={() => moveChapter(ch, -1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost outline-catalog-btn"
-                      disabled={disabled || rowBusy || idx === sorted.length - 1}
-                      title="下移"
-                      onClick={() => moveChapter(ch, 1)}
-                    >
-                      ↓
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost outline-catalog-btn"
+                      className="outline-catalog-row-btn"
                       disabled={disabled || rowBusy}
                       onClick={() => startEdit(ch)}
                     >
@@ -378,7 +468,7 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
                     {onOpenChapter ? (
                       <button
                         type="button"
-                        className="btn btn-ghost outline-catalog-btn"
+                        className="outline-catalog-row-btn outline-catalog-row-btn--primary"
                         disabled={disabled || rowBusy}
                         onClick={() => onOpenChapter(ch)}
                       >
@@ -388,11 +478,11 @@ export function OutlineCatalogEditor({ bookId, chapters, onRefresh, onOpenChapte
                     {!selectMode ? (
                       <button
                         type="button"
-                        className="btn btn-ghost outline-catalog-btn is-danger"
+                        className="outline-catalog-row-btn is-danger"
                         disabled={disabled || rowBusy}
                         onClick={() => deleteChapter(ch)}
                       >
-                        删
+                        删除
                       </button>
                     ) : null}
                   </div>

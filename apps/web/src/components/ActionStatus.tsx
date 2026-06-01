@@ -64,10 +64,10 @@ export function ActionStatusBar({
   return (
     <div className={`action-status ${phaseClass}`} role="status" aria-live="polite">
       {status.phase === "loading" && <span className="spinner" aria-hidden />}
-      <span style={{ flex: 1 }}>{status.message}</span>
+      <span className="action-status__message">{status.message}</span>
       {onDismiss && status.phase !== "loading" && (
-        <button type="button" className="btn btn-ghost" style={{ padding: "0.2rem 0.5rem", fontSize: "0.75rem" }} onClick={onDismiss}>
-          关闭
+        <button type="button" className="action-status__dismiss" aria-label="Dismiss" title="Dismiss" onClick={onDismiss}>
+          ×
         </button>
       )}
     </div>

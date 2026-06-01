@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { Chapter, Foreshadowing, ForeshadowingCreate, ForeshadowingUpdate } from "@webnovel/shared";
 import { api } from "@/lib/api";
 import { BusyButton } from "@/components/ActionStatus";
+import { useConfirm } from "@/components/ConfirmProvider";
 
 const STATUS_OPTIONS = [
   { value: "open", label: "未回收" },
@@ -39,6 +40,7 @@ const emptyForm = (): FormState => ({
 });
 
 export function ForeshadowingPanel({ bookId, chapters, foreshadowings, onChanged, disabled }: Props) {
+  const confirm = useConfirm();
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -115,7 +117,14 @@ export function ForeshadowingPanel({ bookId, chapters, foreshadowings, onChanged
   };
 
   const remove = async (id: string) => {
-    if (!confirm("确定删除该伏笔？不可恢复。")) return;
+    if (
+      !(await confirm({
+        title: "删除伏笔",
+        message: "确定删除该伏笔？不可恢复。",
+        confirmText: "删除伏笔",
+        tone: "danger",
+      }))
+    ) return;
     setBusy(true);
     setMessage("");
     try {

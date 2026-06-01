@@ -16,7 +16,7 @@ type Props = {
 };
 
 const PHASE_LABEL: Record<CopilotPhase, string> = {
-  idle: "就绪 — 继续写或 ⌘G",
+  idle: "就绪 — 继续写或 Ctrl+G",
   streaming: "AI 正在续写本章…",
   postCheck: "已完成 — 可查看章节健康度",
 };
@@ -42,46 +42,48 @@ export function CopilotBar({
         </span>
         {healthHint ? <span className="copilot-bar__hint">{healthHint}</span> : null}
       </div>
-      <div className="copilot-bar__actions">
-        <BusyButton
-          type="button"
-          className="btn btn-primary"
-          disabled={saving}
-          busy={generating}
-          busyLabel="写作中…"
-          onClick={onContinue}
-        >
-          继续写
-        </BusyButton>
-        {generating && onStop ? (
-          <button type="button" className="btn btn-ghost" onClick={onStop}>
-            中止
-          </button>
-        ) : null}
-        {onSave ? (
-          <button type="button" className="btn btn-ghost" disabled={generating || saving} onClick={onSave}>
-            {saving ? "保存中..." : "保存"}
-          </button>
-        ) : null}
-        {onOpenPaletteHint ? (
-          <button
+      <div className="copilot-bar__composer">
+        <input
+          className="copilot-bar__input"
+          value={instruction}
+          onChange={(e) => onInstructionChange(e.target.value)}
+          placeholder="可选：描述下一步写作意图"
+          disabled={generating}
+          aria-label="写作指令"
+        />
+        <div className="copilot-bar__actions">
+          <BusyButton
             type="button"
-            className="btn btn-ghost btn-sm copilot-bar__cmd"
-            onClick={onOpenPaletteHint}
-            title="打开命令面板 (Ctrl+K)"
+            className="btn btn-primary"
+            disabled={saving}
+            busy={generating}
+            busyLabel="写作中…"
+            onClick={onContinue}
           >
-            Ctrl K
-          </button>
-        ) : null}
+            继续写
+          </BusyButton>
+          {generating && onStop ? (
+            <button type="button" className="btn btn-ghost" onClick={onStop}>
+              中止
+            </button>
+          ) : null}
+          {onSave ? (
+            <button type="button" className="btn btn-ghost" disabled={generating || saving} onClick={onSave}>
+              {saving ? "保存中..." : "保存"}
+            </button>
+          ) : null}
+          {onOpenPaletteHint ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm copilot-bar__cmd"
+              onClick={onOpenPaletteHint}
+              title="打开命令面板 (Ctrl+K)"
+            >
+              Ctrl K
+            </button>
+          ) : null}
+        </div>
       </div>
-      <input
-        className="copilot-bar__input"
-        value={instruction}
-        onChange={(e) => onInstructionChange(e.target.value)}
-        placeholder="可选：描述下一步写作意图"
-        disabled={generating}
-        aria-label="写作指令"
-      />
     </div>
   );
 }

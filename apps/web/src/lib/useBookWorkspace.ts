@@ -3,11 +3,12 @@
 import useSWR from "swr";
 import type { Book, Chapter, Foreshadowing } from "@webnovel/shared";
 import type { OutlinePlan } from "@/components/OutlinePlanPanel";
+import { LITE_CHAPTERS_QUERY } from "@/lib/chapterContent";
 import { swrFetcher } from "@/lib/swrFetcher";
 
 export function useBookWorkspace(bookId: string | undefined, enabled: boolean) {
   const bookKey = enabled && bookId ? `/books/${bookId}` : null;
-  const chaptersKey = enabled && bookId ? `/books/${bookId}/chapters` : null;
+  const chaptersKey = enabled && bookId ? `/books/${bookId}/chapters?${LITE_CHAPTERS_QUERY}` : null;
   const foreshadowKey = enabled && bookId ? `/books/${bookId}/foreshadowing` : null;
   const planKey = enabled && bookId ? `/books/${bookId}/outline/plan` : null;
 

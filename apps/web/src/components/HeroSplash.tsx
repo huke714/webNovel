@@ -1,6 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -15,7 +16,53 @@ const PARTICLES = Array.from({ length: 32 }, (_, i) => ({
   size: 1.5 + (i % 5) * 0.5,
 }));
 
-const WATERMARKS = ["线", "岔", "未", "知", "笔", "章"];
+const WATERMARK_COUNT = 6;
+const WATERMARK_SWEEP_MS = Math.round(22000 / WATERMARK_COUNT);
+const WATERMARK_SCAN_MS = 1800;
+const WATERMARK_SCAN_START = -28;
+const WATERMARK_SCAN_END = 128;
+const WATERMARK_SWEEP_ORDER = [0, 1, 5, 3, 2, 4];
+
+const WATERMARK_SOURCE_TEXT =
+  "世界线编辑器章节伏笔钩子爽点人物成长因果长篇记忆剧情转折暗线设定卷章墨笔书页星光晨曦山海城门秘境遗迹契约仙途灵韵术法符印智策王朝真相生机新篇追更燃点开篇收束";
+
+const WATERMARK_BLOCKED_GLYPHS = new Set([
+  "死",
+  "亡",
+  "杀",
+  "血",
+  "鬼",
+  "魔",
+  "妖",
+  "兽",
+  "禁",
+  "冲",
+  "突",
+  "破",
+  "恶",
+  "邪",
+  "毒",
+  "尸",
+  "灾",
+  "祸",
+  "仇",
+  "恨",
+  "怨",
+  "怒",
+  "悲",
+  "伤",
+  "痛",
+  "苦",
+  "哭",
+  "泪",
+  "孤",
+  "怖",
+  "恐",
+]);
+
+const WATERMARK_GLYPHS = Array.from(new Set(WATERMARK_SOURCE_TEXT)).filter(
+  (glyph) => !WATERMARK_BLOCKED_GLYPHS.has(glyph),
+);
 
 const FEATURES = [
   { title: "章节诊断", desc: "统一检查设定连贯、节奏与章节卡兑现" },
@@ -89,9 +136,124 @@ type Props = {
   loadingHint?: string;
 };
 
+type WatermarkSlot = {
+  current: string;
+  previous?: string;
+  scanId: number;
+};
+
+function pickRandomWatermarks() {
+  const glyphs = [...WATERMARK_GLYPHS];
+
+  for (let i = glyphs.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [glyphs[i], glyphs[j]] = [glyphs[j], glyphs[i]];
+  }
+
+  return glyphs.slice(0, WATERMARK_COUNT);
+}
+
+function createWatermarkSlots(glyphs: string[]) {
+  return glyphs.map((current, index) => ({ current, scanId: index }));
+}
+
+function pickNextWatermark(current: WatermarkSlot[]) {
+  const visibleGlyphs = current.map((slot) => slot.current);
+  const candidates = WATERMARK_GLYPHS.filter((glyph) => !visibleGlyphs.includes(glyph));
+  const pool = candidates.length > 0 ? candidates : WATERMARK_GLYPHS;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function easeScanProgress(progress: number) {
+  return progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
+}
+
+function setWatermarkScanPosition(node: HTMLSpanElement | null | undefined, scanX: number) {
+  node?.style.setProperty("--scan-x", `${scanX}%`);
+}
+
 export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界线…" }: Props) {
   const isLanding = mode === "landing";
+  const normalizedLoadingHint = loadingHint.replace(/(?:\.{1,3}|…)+$/, "");
+  const [watermarks, setWatermarks] = useState<WatermarkSlot[]>(() =>
+    createWatermarkSlots(WATERMARK_GLYPHS.slice(0, WATERMARK_COUNT)),
+  );
+  const [sweptWatermarkIndex, setSweptWatermarkIndex] = useState<number | null>(null);
+  const watermarkRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const { user } = useAuth();
+
+  useEffect(() => {
+    setWatermarks(createWatermarkSlots(pickRandomWatermarks()));
+    setSweptWatermarkIndex(null);
+
+    if (isLanding || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return undefined;
+    }
+
+    let sweepOrderIndex = -1;
+    let scanFrame: number | undefined;
+
+    const sweepNextWatermark = () => {
+      if (scanFrame) {
+        window.cancelAnimationFrame(scanFrame);
+      }
+
+      sweepOrderIndex = (sweepOrderIndex + 1) % WATERMARK_SWEEP_ORDER.length;
+      const sweepIndex = WATERMARK_SWEEP_ORDER[sweepOrderIndex];
+      const sweptNode = watermarkRefs.current[sweepIndex];
+      setWatermarkScanPosition(sweptNode, WATERMARK_SCAN_START);
+      setSweptWatermarkIndex(sweepIndex);
+
+      setWatermarks((current) =>
+        current.map((slot, index) =>
+          index === sweepIndex
+            ? {
+                current: pickNextWatermark(current),
+                previous: slot.current,
+                scanId: slot.scanId + WATERMARK_COUNT,
+              }
+            : slot,
+        ),
+      );
+
+      const startedAt = window.performance.now();
+      const scan = (now: number) => {
+        const progress = Math.min((now - startedAt) / WATERMARK_SCAN_MS, 1);
+        const easedProgress = easeScanProgress(progress);
+        const scanX = WATERMARK_SCAN_START + (WATERMARK_SCAN_END - WATERMARK_SCAN_START) * easedProgress;
+        setWatermarkScanPosition(sweptNode, scanX);
+
+        if (progress < 1) {
+          scanFrame = window.requestAnimationFrame(scan);
+          return;
+        }
+
+        setWatermarks((current) =>
+          current.map((slot, index) =>
+            index === sweepIndex
+              ? {
+                  current: slot.current,
+                  scanId: slot.scanId,
+                }
+              : slot,
+          ),
+        );
+        setSweptWatermarkIndex(null);
+        setWatermarkScanPosition(sweptNode, WATERMARK_SCAN_START);
+      };
+
+      scanFrame = window.requestAnimationFrame(scan);
+    };
+
+    const changeTimer = window.setInterval(sweepNextWatermark, WATERMARK_SWEEP_MS);
+
+    return () => {
+      window.clearInterval(changeTimer);
+      if (scanFrame) {
+        window.cancelAnimationFrame(scanFrame);
+      }
+    };
+  }, [isLanding]);
 
   return (
     <div
@@ -105,11 +267,30 @@ export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界
         <div className="hero-splash-orb hero-splash-orb--a" />
         <div className="hero-splash-orb hero-splash-orb--b" />
         <div className="hero-splash-orb hero-splash-orb--c" />
-        <div className="hero-splash-beam" />
         <div className="hero-splash-watermarks">
-          {WATERMARKS.map((ch, i) => (
-            <span key={ch} className="hero-splash-watermark" style={{ "--wm-i": i } as CSSProperties}>
-              {ch}
+          {watermarks.map((slot, i) => (
+            <span
+              ref={(node) => {
+                watermarkRefs.current[i] = node;
+              }}
+              key={`watermark-${i}`}
+              className={`hero-splash-watermark${sweptWatermarkIndex === i ? " hero-splash-watermark--swept" : ""}`}
+              style={{ "--wm-i": i } as CSSProperties}
+            >
+              <span
+                key={`watermark-old-${slot.scanId}`}
+                className="hero-splash-watermark-layer hero-splash-watermark-layer--old"
+              >
+                {slot.previous ?? slot.current}
+              </span>
+              {slot.previous ? (
+                <span
+                  key={`watermark-new-${slot.scanId}`}
+                  className="hero-splash-watermark-layer hero-splash-watermark-layer--new"
+                >
+                  {slot.current}
+                </span>
+              ) : null}
             </span>
           ))}
         </div>
@@ -208,16 +389,11 @@ export function HeroSplash({ mode = "landing", loadingHint = "正在展开世界
             </section>
           </>
         ) : (
-          <div className="hero-splash-loader-wrap">
+          <div className="hero-splash-loader-wrap" role="status" aria-live="polite">
             <div className="hero-splash-loader-track" role="progressbar" aria-valuetext={loadingHint}>
               <span className="hero-splash-loader-bar" />
             </div>
-            <div className="hero-splash-loader-dots">
-              <span />
-              <span />
-              <span />
-            </div>
-            <p className="hero-splash-loading-text">{loadingHint}</p>
+            <p className="hero-splash-loading-text">{normalizedLoadingHint}</p>
           </div>
         )}
       </div>

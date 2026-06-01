@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
+    AiOperationRun,
     Book,
     BookMember,
     BeatPlan,
     Chapter,
+    ChapterContextSnapshot,
+    ChapterContinuitySnapshot,
     ChapterSummary,
     Character,
     CharacterGraphCorrection,
@@ -27,6 +30,7 @@ from app.models import (
     GenerationRun,
     ModelVersion,
     NarrativeStateEvent,
+    NovelDiagnosisReport,
     ScenePlan,
     StyleProfile,
     StateMutationLog,
@@ -60,11 +64,58 @@ async def _detach_chapter_references(db: AsyncSession, chapter_ids: list[uuid.UU
     )
 
 
+async def _delete_chapter_product_records(db: AsyncSession, chapter_ids: list[uuid.UUID]) -> None:
+    """删除章节派生的工作台记录，先删引用 AI 操作的下游表。"""
+    if not chapter_ids:
+        return
+
+    generation_run_result = await db.execute(
+        select(GenerationRun.id).where(GenerationRun.chapter_id.in_(chapter_ids))
+    )
+    generation_run_ids = [row[0] for row in generation_run_result.all()]
+
+    operation_filters = [AiOperationRun.chapter_id.in_(chapter_ids)]
+    if generation_run_ids:
+        operation_filters.append(AiOperationRun.generation_run_id.in_(generation_run_ids))
+    operation_result = await db.execute(
+        select(AiOperationRun.id).where(or_(*operation_filters))
+    )
+    operation_ids = [row[0] for row in operation_result.all()]
+
+    for model in (
+        ChapterContextSnapshot,
+        NovelDiagnosisReport,
+        ChapterContinuitySnapshot,
+    ):
+        filters = [model.chapter_id.in_(chapter_ids)]
+        if operation_ids:
+            filters.append(model.operation_id.in_(operation_ids))
+        await db.execute(delete(model).where(or_(*filters)))
+
+    if operation_ids:
+        await db.execute(delete(AiOperationRun).where(AiOperationRun.id.in_(operation_ids)))
+
+
+async def _delete_book_product_records(db: AsyncSession, book_id: uuid.UUID) -> None:
+    """删除整书派生的工作台记录，供删除书籍时使用。"""
+    await db.execute(
+        delete(ChapterContextSnapshot).where(ChapterContextSnapshot.book_id == book_id)
+    )
+    await db.execute(
+        delete(NovelDiagnosisReport).where(NovelDiagnosisReport.book_id == book_id)
+    )
+    await db.execute(
+        delete(ChapterContinuitySnapshot).where(ChapterContinuitySnapshot.book_id == book_id)
+    )
+    await db.execute(delete(AiOperationRun).where(AiOperationRun.book_id == book_id))
+
+
 async def _delete_chapters_and_related(db: AsyncSession, chapter_ids: list[uuid.UUID]) -> None:
     if not chapter_ids:
         return
     ids = chapter_ids
     await _detach_chapter_references(db, ids)
+    await _delete_chapter_product_records(db, ids)
     await db.execute(delete(StateMutationLog).where(StateMutationLog.chapter_id.in_(ids)))
     await db.execute(
         update(NarrativeStateEvent)
@@ -168,6 +219,7 @@ async def purge_book_for_delete(db: AsyncSession, book_id: uuid.UUID) -> None:
     await db.execute(delete(CharacterState).where(CharacterState.chapter_id.in_(chapter_ids_subq)))
     await db.execute(delete(CharacterGraphCorrection).where(CharacterGraphCorrection.book_id == book_id))
     await db.execute(delete(CharacterGraphSnapshot).where(CharacterGraphSnapshot.book_id == book_id))
+    await _delete_book_product_records(db, book_id)
     await db.execute(delete(StateMutationLog).where(StateMutationLog.book_id == book_id))
     await db.execute(
         update(NarrativeStateEvent)

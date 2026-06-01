@@ -7,6 +7,8 @@ import { api } from "@/lib/api";
 import { GenrePicker } from "@/components/GenrePicker";
 import { TitlePicker } from "@/components/TitlePicker";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
+import { useConfirm } from "@/components/ConfirmProvider";
+import { preloadBookWorkspace } from "@/lib/preloadBookWorkspace";
 
 type Props = {
   book: Book;
@@ -19,6 +21,7 @@ export function BookShelfCard({ book, onChanged }: Props) {
   const [logline, setLogline] = useState(book.logline);
   const [genre, setGenre] = useState(book.genre);
   const action = useActionFeedback();
+  const confirm = useConfirm();
   const [activeBtn, setActiveBtn] = useState<"save" | "delete" | null>(null);
   const busy = action.status?.phase === "loading";
 
@@ -44,7 +47,14 @@ export function BookShelfCard({ book, onChanged }: Props) {
   };
 
   const deleteBook = async () => {
-    if (!confirm(`确定删除《${book.title}》？此操作不可恢复，将删除全书章节与大纲。`)) return;
+    if (
+      !(await confirm({
+        title: "删除作品",
+        message: `确定删除《${book.title}》？此操作不可恢复，将删除全书章节与大纲。`,
+        confirmText: "删除作品",
+        tone: "danger",
+      }))
+    ) return;
     setActiveBtn("delete");
     try {
       await action.run(
@@ -95,21 +105,21 @@ export function BookShelfCard({ book, onChanged }: Props) {
             <span className="book-card-genre">{book.genre}</span>
           </div>
           <div className="book-card-actions" onClick={(e) => e.preventDefault()}>
-            <Link href={`/books/${book.id}`} className="btn btn-primary btn-sm">
+            <Link
+              href={`/books/${book.id}`}
+              className="btn btn-primary btn-sm"
+              prefetch
+              onMouseEnter={() => preloadBookWorkspace(book.id)}
+              onFocus={() => preloadBookWorkspace(book.id)}
+            >
               继续写
-            </Link>
-            <Link href={`/books/${book.id}/structure`} className="btn btn-ghost btn-sm">
-              结构
-            </Link>
-            <Link href={`/books/${book.id}/bible`} className="btn btn-ghost btn-sm">
-              设定
             </Link>
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing(true)}>
               编辑
             </button>
             <BusyButton
               type="button"
-              className="btn btn-ghost btn-sm btn-danger"
+              className="btn btn-ghost btn-sm btn-danger-ghost book-card-delete-action"
               disabled={busy}
               busy={activeBtn === "delete"}
               busyLabel="删除中…"

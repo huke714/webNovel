@@ -2,7 +2,7 @@ import uuid
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +29,7 @@ from webnovel_shared.schemas import (
     TitleSuggestRequest,
     NarrativeLogicOut,
     NovelConfig,
+    ChapterImportOut,
     StyleBootstrapRequest,
     StyleProfileOut,
     WorldSettingOut,
@@ -39,6 +40,7 @@ from app.services.book_export import (
     build_outline_export,
     content_disposition_attachment,
 )
+from app.services.book_import import detect_import_format, import_chapters_into_book, parse_import_bytes
 from app.services.genre_suggest import suggest_genre
 from app.services.title_suggest import suggest_titles
 from app.services.outline_manage import purge_book_for_delete
@@ -150,6 +152,10 @@ async def export_book_chapters(
     book_id: uuid.UUID,
     format: str = Query("txt", pattern="^(txt|md|docx)$"),
     only_generated: bool = Query(True, description="仅导出有正文内容的章节"),
+    chapter_ids: list[uuid.UUID] | None = Query(
+        None,
+        description="可重复传入 chapter_ids，仅导出指定章节；结果仍按章节序号排序",
+    ),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -158,6 +164,11 @@ async def export_book_chapters(
         select(Chapter).where(Chapter.book_id == book.id).order_by(Chapter.order_index)
     )
     chapters = list(result.scalars().all())
+    requested_ids = set(chapter_ids or [])
+    if requested_ids:
+        chapters = [c for c in chapters if c.id in requested_ids]
+        if len(chapters) != len(requested_ids):
+            raise HTTPException(400, detail="所选章节不存在或不属于本书")
     if only_generated:
         from app.services.book_export import chapter_plain
 
@@ -175,6 +186,46 @@ async def export_book_chapters(
         content=data,
         media_type=media_type,
         headers={"Content-Disposition": content_disposition_attachment(filename)},
+    )
+
+
+MAX_IMPORT_BYTES = 20 * 1024 * 1024
+
+
+@router.post("/{book_id}/import-chapters", response_model=ChapterImportOut)
+async def import_book_chapters(
+    book_id: uuid.UUID,
+    file: UploadFile = File(..., description="TXT / Markdown / DOCX 章节文件"),
+    mode: str = Query("append", pattern="^(append|replace)$", description="append=追加到末尾；replace=替换全部章节"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """从 TXT / Markdown / DOCX 导入章节正文。"""
+    await _get_book(db, book_id, user.id)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, detail="上传文件为空")
+    if len(raw) > MAX_IMPORT_BYTES:
+        raise HTTPException(400, detail="文件过大，请控制在 20MB 以内")
+
+    fmt = detect_import_format(file.filename or "", file.content_type)
+    try:
+        parsed = parse_import_bytes(raw, fmt)
+        imported_count, created = await import_chapters_into_book(db, book_id, parsed, mode=mode)
+    except ValueError as e:
+        raise HTTPException(400, detail=str(e)) from e
+    except Exception as e:
+        logger.exception("import book_id=%s mode=%s filename=%s", book_id, mode, file.filename)
+        raise HTTPException(500, detail=f"导入失败：{e}") from e
+
+    skipped = max(0, len(parsed) - imported_count)
+    message = f"已导入 {imported_count} 章" + ("，并替换原有章节" if mode == "replace" else "")
+    return ChapterImportOut(
+        message=message,
+        imported=imported_count,
+        skipped=skipped,
+        mode=mode,
+        chapter_ids=[ch.id for ch in created],
     )
 
 

@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { Chapter } from "@webnovel/shared";
+import { chapterHasContent } from "@/lib/chapterContent";
 import { BusyButton } from "@/components/ActionStatus";
 
-const STRIP_MAX = 12;
+const STRIP_MAX = 10;
+const COMPACT_STRIP_SIZE = 8;
 
 export function chapterLabel(ch: Chapter) {
   const t = (ch.title || "").trim();
@@ -69,7 +71,16 @@ export function ChapterNavigator({
   );
   const activeIndex = sorted.findIndex((c) => c.id === activeId);
   const compact = sorted.length > STRIP_MAX;
-  const [listOpen, setListOpen] = useState(compact);
+  const stripChapters = useMemo(() => {
+    if (!compact) return sorted;
+    if (activeIndex < 0) return sorted.slice(0, COMPACT_STRIP_SIZE);
+    const beforeCount = Math.floor((COMPACT_STRIP_SIZE - 1) / 2);
+    const start = Math.min(
+      Math.max(0, activeIndex - beforeCount),
+      Math.max(0, sorted.length - COMPACT_STRIP_SIZE)
+    );
+    return sorted.slice(start, start + COMPACT_STRIP_SIZE);
+  }, [activeIndex, compact, sorted]);
   const addDisabled = addChapterDisabled || addChapterBusy;
 
   const trySelect = (ch: Chapter) => {
@@ -82,6 +93,40 @@ export function ChapterNavigator({
     const next = Math.max(0, Math.min(sorted.length - 1, activeIndex + delta));
     trySelect(sorted[next]);
   };
+
+  const chapterStrip = (
+    <div
+      className={`chapter-nav-strip ui-scroll${compact ? " chapter-nav-strip--compact" : ""}`}
+      role="tablist"
+      aria-label={compact ? "当前章节附近章节" : "章节"}
+    >
+      {stripChapters.map((ch) => {
+        const active = ch.id === activeId;
+        const disabled = lockOtherChapters && !active;
+        return (
+          <button
+            key={ch.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={`btn chapter-nav-chip ${active ? "btn-primary" : "btn-ghost"}`}
+            disabled={disabled}
+            title={disabled ? "生成进行中，请稍后再切换" : chapterLabel(ch)}
+            onClick={() => trySelect(ch)}
+          >
+            {ch.order_index}. {chapterLabel(ch)}
+          </button>
+        );
+      })}
+      {onAddChapter ? (
+        <ChapterNavAddButton
+          onAddChapter={onAddChapter}
+          busy={addChapterBusy}
+          disabled={addDisabled}
+        />
+      ) : null}
+    </div>
+  );
 
   if (!sorted.length) {
     if (!onAddChapter) return null;
@@ -120,11 +165,14 @@ export function ChapterNavigator({
             {sorted.map((ch) => (
               <option key={ch.id} value={ch.id} disabled={lockOtherChapters && ch.id !== activeId}>
                 {ch.order_index}. {chapterLabel(ch)}
-                {(ch.content || "").trim() ? " · 已有正文" : ""}
+                {chapterHasContent(ch) ? " · 已有正文" : ""}
               </option>
             ))}
           </select>
         </div>
+        <span className="chapter-nav-meta" aria-live="polite">
+          第 {activeIndex >= 0 ? activeIndex + 1 : "—"} / {sorted.length} 章
+        </span>
         <button
           type="button"
           className="btn btn-ghost chapter-nav-arrow"
@@ -134,97 +182,9 @@ export function ChapterNavigator({
         >
           ▶
         </button>
-        <span className="chapter-nav-meta">
-          第 {activeIndex >= 0 ? activeIndex + 1 : "—"} / {sorted.length} 章
-        </span>
-        {onAddChapter ? (
-          <ChapterNavAddButton
-            onAddChapter={onAddChapter}
-            busy={addChapterBusy}
-            disabled={addDisabled}
-            className="chapter-nav-add--toolbar"
-          />
-        ) : null}
-        {compact ? (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            style={{ fontSize: "0.75rem", marginLeft: onAddChapter ? undefined : "auto" }}
-            onClick={() => setListOpen((o) => !o)}
-          >
-            {listOpen ? "收起列表" : "章节列表"}
-          </button>
-        ) : null}
       </div>
 
-      {!compact && (
-        <div className="chapter-nav-strip ui-scroll" role="tablist" aria-label="章节">
-          {sorted.map((ch) => {
-            const active = ch.id === activeId;
-            const disabled = lockOtherChapters && !active;
-            return (
-              <button
-                key={ch.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`btn chapter-nav-chip ${active ? "btn-primary" : "btn-ghost"}`}
-                disabled={disabled}
-                title={disabled ? "生成进行中，请稍后再切换" : chapterLabel(ch)}
-                onClick={() => trySelect(ch)}
-              >
-                {ch.order_index}. {chapterLabel(ch)}
-              </button>
-            );
-          })}
-          {onAddChapter ? (
-            <ChapterNavAddButton
-              onAddChapter={onAddChapter}
-              busy={addChapterBusy}
-              disabled={addDisabled}
-            />
-          ) : null}
-        </div>
-      )}
-
-      {compact && listOpen && (
-        <div
-          className="ui-scroll-panel chapter-list-scroll ui-scroll chapter-nav-list"
-          role="listbox"
-          aria-label="章节列表"
-        >
-          {sorted.map((ch) => {
-            const active = ch.id === activeId;
-            const disabled = lockOtherChapters && !active;
-            return (
-              <button
-                key={ch.id}
-                type="button"
-                role="option"
-                aria-selected={active}
-                className={`chapter-nav-list-item${active ? " is-active" : ""}`}
-                disabled={disabled}
-                onClick={() => trySelect(ch)}
-              >
-                <span className="chapter-nav-list-idx">{ch.order_index}</span>
-                <span className="chapter-nav-list-title">{chapterLabel(ch)}</span>
-                {(ch.content || "").trim() ? (
-                  <span className="chapter-nav-badge">正文</span>
-                ) : null}
-              </button>
-            );
-          })}
-          {onAddChapter ? (
-            <div className="chapter-nav-list-add">
-              <ChapterNavAddButton
-                onAddChapter={onAddChapter}
-                busy={addChapterBusy}
-                disabled={addDisabled}
-              />
-            </div>
-          ) : null}
-        </div>
-      )}
+      {chapterStrip}
     </div>
   );
 }
@@ -240,7 +200,7 @@ export function ChapterOutlineList({ chapters, onOpenChapter }: OutlineListProps
     () => [...chapters].sort((a, b) => a.order_index - b.order_index),
     [chapters]
   );
-  const generated = sorted.filter((c) => (c.content || "").trim()).length;
+  const generated = sorted.filter((c) => chapterHasContent(c)).length;
 
   if (!sorted.length) {
     return <p style={{ color: "var(--muted)", fontSize: "0.9rem" }}>暂无章节</p>;
@@ -270,7 +230,7 @@ export function ChapterOutlineList({ chapters, onOpenChapter }: OutlineListProps
                     <span className="chapter-outline-row-meta">{outline.shuangdian_type}</span>
                   ) : null}
                 </span>
-                {(ch.content || "").trim() ? (
+                {chapterHasContent(ch) ? (
                   <span className="chapter-nav-badge">正文</span>
                 ) : (
                   <span className="chapter-outline-row-meta">仅大纲</span>
@@ -287,7 +247,7 @@ export function ChapterOutlineList({ chapters, onOpenChapter }: OutlineListProps
                   <span className="chapter-outline-row-meta">{outline.shuangdian_type}</span>
                 ) : null}
               </span>
-              {(ch.content || "").trim() ? (
+              {chapterHasContent(ch) ? (
                 <span className="chapter-nav-badge">正文</span>
               ) : (
                 <span className="chapter-outline-row-meta">仅大纲</span>

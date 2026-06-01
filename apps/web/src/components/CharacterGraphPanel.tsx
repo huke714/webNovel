@@ -9,6 +9,7 @@ import type {
   CharacterGraphSnapshotSummary,
 } from "@webnovel/shared";
 import { api } from "@/lib/api";
+import { chapterHasContent } from "@/lib/chapterContent";
 import { BusyButton } from "@/components/ActionStatus";
 import { CharacterGraphSvg } from "@/components/CharacterGraphSvg";
 
@@ -114,7 +115,7 @@ export function CharacterGraphPanel({
   };
 
   const graph = snapshot?.graph;
-  const writtenChapters = chapters.filter((c) => (c.content || "").trim());
+  const writtenChapters = chapters.filter((c) => chapterHasContent(c));
 
   return (
     <div style={{ display: "grid", gap: "1rem" }}>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { BusyButton } from "@/components/ActionStatus";
+import { useConfirm } from "@/components/ConfirmProvider";
 import type {
   OutlineGenerateOut,
   OutlinePlanOut as OutlinePlan,
@@ -53,6 +54,7 @@ export function OutlinePlanPanel({
   runBtn,
   onAfterAction,
 }: Props) {
+  const confirm = useConfirm();
   const countValid = Number.isFinite(chapterCount) && chapterCount >= 5 && chapterCount <= 300;
   const target = plan?.target_chapter_count ?? chapterCount;
 
@@ -79,21 +81,24 @@ export function OutlinePlanPanel({
     [bookId]
   );
 
-  const confirmReplaceOutline = (): boolean => {
+  const confirmReplaceOutline = async (): Promise<boolean> => {
     if (chapterSlotCount <= 1 && writtenChapterCount === 0) return true;
     const parts: string[] = [];
     if (chapterSlotCount > 0) parts.push(`当前共有 ${chapterSlotCount} 章目录`);
     if (writtenChapterCount > 0) parts.push(`其中 ${writtenChapterCount} 章已有正文`);
-    return confirm(
-      `${parts.join("，")}。\n\n生成将清空现有分卷与章节后重建大纲（已写正文会丢失）。确定继续？`
-    );
+    return confirm({
+      title: "重建全书大纲",
+      message: `${parts.join("，")}。\n\n生成将清空现有分卷与章节后重建大纲（已写正文会丢失）。确定继续？`,
+      confirmText: "继续重建",
+      tone: "danger",
+    });
   };
 
-  const generateFullOutline = () => {
+  const generateFullOutline = async () => {
     if (!countValid) {
       throw new Error("请先在上方填写目标章节数（5–300）");
     }
-    if (!confirmReplaceOutline()) return;
+    if (!(await confirmReplaceOutline())) return;
     return runBtn(
       "outline-generate-full",
       `正在一次性 AI 生成全书 ${chapterCount} 章大纲（可能需数分钟）…`,
@@ -127,13 +132,21 @@ export function OutlinePlanPanel({
     );
   };
 
-  const generatePlanStep = (stepIndex: number, regenerate = false) => {
+  const generatePlanStep = async (stepIndex: number, regenerate = false) => {
     if (!plan) {
       throw new Error("请先「AI 拆分阶段计划」");
     }
     const step = plan.steps.find((s) => s.index === stepIndex);
     if (!step) return;
-    if (regenerate && !confirm(`将重新生成阶段 ${stepIndex}（第 ${step.start}–${step.end} 章），本阶段现有大纲会被替换。继续？`)) {
+    if (
+      regenerate &&
+      !(await confirm({
+        title: "重新生成阶段大纲",
+        message: `将重新生成阶段 ${stepIndex}（第 ${step.start}–${step.end} 章），本阶段现有大纲会被替换。继续？`,
+        confirmText: "重新生成",
+        tone: "danger",
+      }))
+    ) {
       return;
     }
     const key = `outline-plan-step-${stepIndex}`;
@@ -156,7 +169,7 @@ export function OutlinePlanPanel({
     );
   };
 
-  const generateAllPlanSteps = () => {
+  const generateAllPlanSteps = async () => {
     if (!plan?.steps.length) {
       throw new Error("请先「AI 拆分阶段计划」");
     }
@@ -166,7 +179,7 @@ export function OutlinePlanPanel({
     }
     if (chapterSlotCount > 0 || writtenChapterCount > 0) {
       const onlyLater = pending.every((s) => s.start > 1);
-      if (!onlyLater && !confirmReplaceOutline()) return;
+      if (!onlyLater && !(await confirmReplaceOutline())) return;
     }
     void runBtn(
       "outline-plan-all",
@@ -187,7 +200,7 @@ export function OutlinePlanPanel({
     );
   };
 
-  const ensureSlots = () => {
+  const ensureSlots = async () => {
     if (!countValid && !plan) {
       throw new Error("请先填写目标章节数或拆分阶段计划");
     }
@@ -196,7 +209,13 @@ export function OutlinePlanPanel({
       chapterSlotCount > 0
         ? `将补齐至共 ${n} 章占位（已有 ${chapterSlotCount} 章）。占位章无 AI 目录，标题可在下方编辑。继续？`
         : `将创建 ${n} 章占位（仅序号，无 AI 目录）。继续？`;
-    if (!confirm(msg)) return;
+    if (
+      !(await confirm({
+        title: "创建章节占位",
+        message: msg,
+        confirmText: "继续创建",
+      }))
+    ) return;
     void runBtn(
       "outline-ensure-slots",
       `正在创建第 1–${n} 章占位…`,
@@ -352,7 +371,7 @@ export function OutlinePlanPanel({
                 busy={activeBtn === "outline-plan-all"}
                 busyLabel="生成中…"
                 disabled={disabled}
-                onClick={() => generateAllPlanSteps()}
+                onClick={() => void generateAllPlanSteps()}
               >
                 生成全部阶段（{pendingStepCount}）
               </BusyButton>
@@ -364,7 +383,7 @@ export function OutlinePlanPanel({
               busy={activeBtn === "outline-ensure-slots"}
               busyLabel="创建中…"
               disabled={disabled || (!countValid && !plan)}
-              onClick={() => ensureSlots()}
+              onClick={() => void ensureSlots()}
             >
               {chapterSlotCount >= target ? "章节已满" : "仅创建占位（无 AI）"}
             </BusyButton>

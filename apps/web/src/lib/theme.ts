@@ -1,11 +1,11 @@
-export type ThemePreference = "light" | "dark" | "system";
+export type ThemePreference = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "webnovel-theme";
 
-export const DEFAULT_THEME: ThemePreference = "system";
+export const DEFAULT_THEME: ThemePreference = "light";
 
 export function isThemePreference(value: string | null | undefined): value is ThemePreference {
-  return value === "light" || value === "dark" || value === "system";
+  return value === "light" || value === "dark";
 }
 
 export function readStoredTheme(): ThemePreference {

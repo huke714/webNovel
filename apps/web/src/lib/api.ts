@@ -82,6 +82,7 @@ function isLongRunningPath(path: string): boolean {
     path.includes("/beat-plan") ||
     path.includes("/consistency-gate") ||
     path.includes("/state-mutation") ||
+    path.includes("/import-chapters") ||
     path.includes("/peer-review") ||
     path.includes("/character-graph")
   );
@@ -264,9 +265,26 @@ export async function apiDownload(
   URL.revokeObjectURL(url);
 }
 
+/** POST multipart/form-data（如章节导入） */
+export async function apiUploadForm<T>(path: string, formData: FormData): Promise<T> {
+  try {
+    const res = await http.post<T>(path, formData, {
+      timeout: LONG_RUNNING_MS,
+    });
+    return res.data;
+  } catch (e) {
+    if (axios.isAxiosError(e) && e.response) {
+      const payload = await readResponsePayload(e.response.data);
+      throw errorFromPayload(e.response.status, e.response.statusText, payload);
+    }
+    throw e;
+  }
+}
+
 export const api = {
   get: <T>(path: string) => request<T>(path),
   download: apiDownload,
+  uploadForm: apiUploadForm,
   post: <T>(path: string, body?: unknown, init?: RequestInit) =>
     request<T>(path, {
       method: "POST",

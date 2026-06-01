@@ -2,22 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
 
 export interface SidebarItemProps {
-  /** Icon element (SVG) */
-  icon: React.ReactNode;
-  /** Display label */
+  icon: ReactNode;
   label: string;
-  /** Navigation href */
   href?: string;
-  /** Click handler (for actions like opening AI pane) */
   onClick?: () => void;
-  /** Whether this item is active */
   active?: boolean;
-  /** Whether sidebar is collapsed */
   collapsed: boolean;
-  /** Whether item is in secondary section */
-  secondary?: boolean;
+  variant?: "primary" | "system";
+  chevron?: ReactNode;
 }
 
 export function SidebarItem({
@@ -27,18 +22,34 @@ export function SidebarItem({
   onClick,
   active,
   collapsed = false,
-  secondary = false,
+  variant = "primary",
+  chevron,
 }: SidebarItemProps) {
   const pathname = usePathname();
-
-  // Determine if this item is active based on path matching
   const isActive = active ?? (href ? pathname === href || pathname.startsWith(href + "/") : false);
 
-  const className = `sidebar-item${isActive ? " sidebar-item--active" : ""}${
-    secondary ? " sidebar-item--secondary" : ""
-  }`;
+  const className = [
+    "sidebar-item",
+    isActive ? "sidebar-item--active" : "",
+    variant === "system" ? "sidebar-item--system" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
-  // Render as button if onClick is provided
+  const content = (
+    <>
+      <span className="sidebar-item__icon" aria-hidden>
+        {icon}
+      </span>
+      {!collapsed ? (
+        <>
+          <span className="sidebar-item__label">{label}</span>
+          {chevron ? <span className="sidebar-item__chevron-wrap">{chevron}</span> : null}
+        </>
+      ) : null}
+    </>
+  );
+
   if (onClick) {
     return (
       <button
@@ -48,15 +59,11 @@ export function SidebarItem({
         title={collapsed ? label : undefined}
         aria-label={label}
       >
-        <span className="sidebar-item__icon" aria-hidden>
-          {icon}
-        </span>
-        {!collapsed && <span className="sidebar-item__label">{label}</span>}
+        {content}
       </button>
     );
   }
 
-  // Render as link if href is provided
   if (href) {
     return (
       <Link
@@ -65,21 +72,14 @@ export function SidebarItem({
         title={collapsed ? label : undefined}
         aria-current={isActive ? "page" : undefined}
       >
-        <span className="sidebar-item__icon" aria-hidden>
-          {icon}
-        </span>
-        {!collapsed && <span className="sidebar-item__label">{label}</span>}
+        {content}
       </Link>
     );
   }
 
-  // Fallback: just render as a div (shouldn't happen but TypeScript safety)
   return (
     <div className={className} title={collapsed ? label : undefined}>
-      <span className="sidebar-item__icon" aria-hidden>
-        {icon}
-      </span>
-      {!collapsed && <span className="sidebar-item__label">{label}</span>}
+      {content}
     </div>
   );
 }

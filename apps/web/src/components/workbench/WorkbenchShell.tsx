@@ -15,13 +15,28 @@ import { WorkbenchErrorBoundary } from "@/components/workbench/WorkbenchErrorBou
 
 type ExportFormat = "txt" | "md" | "docx";
 
+export type WorkbenchExportChapter = {
+  id: string;
+  order_index: number;
+  title: string;
+  content?: string | null;
+};
+
 export type WorkbenchExportProps = {
   generatedCount: number;
   chapterCount: number;
+  chapters?: WorkbenchExportChapter[];
   activeBtn: string | null;
   actionBusy: boolean;
-  onExport: (format: ExportFormat) => void;
+  onExport: (format: ExportFormat, chapterIds?: string[]) => void;
   onExportOutline?: (format: ExportFormat) => void;
+};
+
+export type WorkbenchImportProps = {
+  chapterCount: number;
+  activeBtn: string | null;
+  actionBusy: boolean;
+  onImport: (file: File, mode: "append" | "replace") => void | Promise<void>;
 };
 
 type Props = {
@@ -41,7 +56,17 @@ type Props = {
   onSave?: () => void;
   onGenerate?: () => void;
   exportProps?: WorkbenchExportProps;
+  importProps?: WorkbenchImportProps;
 };
+
+const WORKBENCH_UPDATES = [
+  "侧栏数据入口合并导入导出",
+  "导航分区更清晰",
+  "移动端支持更多菜单",
+  "命令面板可搜索导入导出",
+];
+
+const WORKBENCH_UPDATE_TEXT = `应用新功能：${WORKBENCH_UPDATES.join(" · ")}`;
 
 export function WorkbenchShell({
   children,
@@ -60,6 +85,7 @@ export function WorkbenchShell({
   onSave,
   onGenerate,
   exportProps,
+  importProps,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -145,18 +171,43 @@ export function WorkbenchShell({
         },
         { id: "settings", label: "工作台设置", hint: "AI接入和书籍偏好", action: () => router.push(`/books/${bookId}/settings`) }
       );
-      if (exportProps) {
-        list.push({
-          id: "export-txt",
-          label: "导出正文 TXT",
-          action: () => exportProps.onExport("txt"),
-        });
+      if (exportProps || importProps) {
+        if (importProps) {
+          list.push({
+            id: "import-chapters",
+            label: "导入章节",
+            hint: "从 TXT / MD / DOCX 导入",
+            action: () => router.push(`/books/${bookId}/settings`),
+          });
+        }
+        if (exportProps) {
+          list.push(
+            {
+              id: "export-txt",
+              label: "导出正文 TXT",
+              hint: "下载已生成章节",
+              action: () => exportProps.onExport("txt"),
+            },
+            {
+              id: "export-md",
+              label: "导出正文 MD",
+              action: () => exportProps.onExport("md"),
+            },
+            {
+              id: "export-outline",
+              label: "导出大纲",
+              hint: "下载目录大纲",
+              action: () => exportProps.onExportOutline?.("txt"),
+            }
+          );
+        }
       }
     }
     return list;
   }, [
     bookId,
     exportProps,
+    importProps,
     goToWriting,
     handleOpenHealth,
     handleOpenContext,
@@ -226,9 +277,21 @@ export function WorkbenchShell({
             activePath={pathname}
             bookId={bookId}
             exportProps={exportProps}
+            importProps={importProps}
           />
         ) : null}
         <main className="workbench-main">
+          {!zenMode ? (
+            <div className="workbench-update-ticker" aria-label="应用更新">
+              <div className="workbench-update-ticker__track">
+                {[0, 1].map((index) => (
+                  <span key={index} className="workbench-update-ticker__item">
+                    {WORKBENCH_UPDATE_TEXT}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <WorkbenchErrorBoundary label="工作台内容">
             {children}
           </WorkbenchErrorBoundary>

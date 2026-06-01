@@ -5,6 +5,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { roleLabel } from "@/lib/auth";
 import { useAuth } from "@/components/AuthProvider";
+import { AuthCheckingPanel } from "@/components/AuthCheckingPanel";
+import { AuthTimePanel } from "@/components/AuthTimePanel";
 
 type Props = {
   children: React.ReactNode;
@@ -19,18 +21,28 @@ export function RequireAuth({ children, roles, permissions = [] }: Props) {
   const searchParams = useSearchParams();
 
   useEffect(() => {
-    if (initializing || user) return;
+    if (user) return;
     const qs = searchParams.toString();
     const next = encodeURIComponent(`${pathname}${qs ? `?${qs}` : ""}`);
-    router.replace(`/login?next=${next}`);
+    const loginHref = `/login?next=${next}`;
+
+    router.prefetch(loginHref);
+    if (!initializing) router.replace(loginHref);
   }, [initializing, pathname, router, searchParams, user]);
 
   if (initializing || !user) {
     return (
-      <div className="app-page auth-gate">
-        <div className="spinner" aria-hidden />
-        <p>正在校验登录状态…</p>
-      </div>
+      <main className="auth-page auth-console-page auth-gate-console">
+        <div className="auth-console-bg" aria-hidden>
+          <span className="auth-worldline-track auth-worldline-track--one" />
+          <span className="auth-worldline-track auth-worldline-track--two" />
+          <span className="auth-worldline-track auth-worldline-track--three" />
+        </div>
+        <div className="auth-neural-field" aria-hidden />
+        <div className="auth-star-field" aria-hidden />
+        <AuthTimePanel />
+        <AuthCheckingPanel className="auth-gate-status" />
+      </main>
     );
   }
 

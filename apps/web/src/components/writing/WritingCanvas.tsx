@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -15,6 +15,7 @@ type Props = {
   streaming?: boolean;
   zenMode?: boolean;
   onChange: (text: string) => void;
+  onTitleChange?: (title: string) => void | Promise<void>;
   onRewriteSelection: (text: string) => void;
   onExpandSelection: (text: string) => void;
   onPolishSelection: (level: PolishLevel, text: string) => void;
@@ -32,6 +33,7 @@ export function WritingCanvas({
   streaming,
   zenMode,
   onChange,
+  onTitleChange,
   onRewriteSelection,
   onExpandSelection,
   onPolishSelection,
@@ -41,15 +43,20 @@ export function WritingCanvas({
   onHighlightConsumed,
 }: Props) {
   const [selectedText, setSelectedText] = useState("");
+  const [titleDraft, setTitleDraft] = useState(chapter.title || "");
+  const titleFocusedRef = useRef(false);
   const streamingRef = useRef(Boolean(streaming));
   const onChangeRef = useRef(onChange);
-  const syncedValueRef = useRef(value);
+  const chapterIdRef = useRef(chapter.id);
+  const syncedValueRef = useRef({ chapterId: chapter.id, value });
 
   streamingRef.current = Boolean(streaming);
   onChangeRef.current = onChange;
+  chapterIdRef.current = chapter.id;
 
   const editor = useEditor(
     {
+      immediatelyRender: false,
       editable: !disabled,
       extensions: [
         StarterKit,
@@ -60,7 +67,9 @@ export function WritingCanvas({
       content: value ? plainTextToEditorHtml(value) : "",
       onUpdate: ({ editor: ed }) => {
         if (streamingRef.current) return;
-        onChangeRef.current(ed.getText());
+        const nextValue = ed.getText();
+        syncedValueRef.current = { chapterId: chapterIdRef.current, value: nextValue };
+        onChangeRef.current(nextValue);
       },
       onSelectionUpdate: ({ editor: ed }) => {
         const { from, to } = ed.state.selection;
@@ -78,14 +87,12 @@ export function WritingCanvas({
   }, [disabled, editor]);
 
   useEffect(() => {
-    if (!editor || value === syncedValueRef.current) return;
-    syncedValueRef.current = value;
+    if (!editor) return;
+    const synced = syncedValueRef.current;
+    if (synced.chapterId === chapter.id && synced.value === value) return;
+    syncedValueRef.current = { chapterId: chapter.id, value };
     editor.commands.setContent(value ? plainTextToEditorHtml(value) : "", false);
-  }, [editor, value]);
-
-  useEffect(() => {
-    syncedValueRef.current = value;
-  }, [chapter.id]);
+  }, [chapter.id, editor, value]);
 
   useEffect(() => {
     if (!editor || !highlightQuery?.trim()) return;
@@ -112,6 +119,48 @@ export function WritingCanvas({
   }, [editor, highlightQuery, onHighlightConsumed]);
 
   const outline = useMemo(() => chapter.outline_snapshot || {}, [chapter.outline_snapshot]);
+  const defaultTitle = `第${chapter.order_index}章`;
+
+  useEffect(() => {
+    if (!titleFocusedRef.current) {
+      setTitleDraft(chapter.title || "");
+    }
+  }, [chapter.id, chapter.title]);
+
+  const commitTitle = () => {
+    titleFocusedRef.current = false;
+    const trimmed = titleDraft.trim();
+    const next = trimmed || defaultTitle;
+    const current = (chapter.title || "").trim();
+    const effectiveCurrent = current || defaultTitle;
+    if (!onTitleChange || next === effectiveCurrent) {
+      setTitleDraft(chapter.title || "");
+      return;
+    }
+    void onTitleChange(next);
+  };
+
+  const titleInputProps = {
+    className: zenMode ? "writing-title-input writing-title-input--zen" : "writing-title-input",
+    value: titleDraft,
+    placeholder: defaultTitle,
+    "aria-label": "章节标题",
+    disabled: disabled || !onTitleChange,
+    onChange: (e: ChangeEvent<HTMLInputElement>) => setTitleDraft(e.target.value),
+    onFocus: () => {
+      titleFocusedRef.current = true;
+    },
+    onBlur: commitTitle,
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.currentTarget.blur();
+      } else if (e.key === "Escape") {
+        setTitleDraft(chapter.title || "");
+        e.currentTarget.blur();
+      }
+    },
+  };
 
   return (
     <section
@@ -122,13 +171,7 @@ export function WritingCanvas({
         <header className="writing-canvas-header">
           <div>
             <p className="writing-kicker">写作台</p>
-            <input
-              className="writing-title-input"
-              value={chapter.title || ""}
-              readOnly
-              aria-label="章节标题"
-              title="章节标题可在大纲中调整"
-            />
+            <input {...titleInputProps} title="点击修改章节标题，Enter 保存，Esc 取消" />
           </div>
           <div className="writing-context-summary">
             {Array.isArray(outline.core_events) && outline.core_events.length ? (
@@ -139,12 +182,7 @@ export function WritingCanvas({
           </div>
         </header>
       ) : (
-        <input
-          className="writing-title-input writing-title-input--zen"
-          value={chapter.title || ""}
-          readOnly
-          aria-label="章节标题"
-        />
+        <input {...titleInputProps} title="点击修改章节标题，Enter 保存，Esc 取消" />
       )}
 
       <FloatingToolbar

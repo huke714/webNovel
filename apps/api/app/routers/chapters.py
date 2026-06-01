@@ -78,6 +78,7 @@ router = APIRouter(tags=["chapters"])
 @router.get("/books/{book_id}/chapters", response_model=list[ChapterOut])
 async def list_chapters(
     book_id: uuid.UUID,
+    omit_content: bool = Query(False, description="省略正文，仅返回元数据（列表加载更快）"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -85,7 +86,7 @@ async def list_chapters(
     result = await db.execute(
         select(Chapter).where(Chapter.book_id == book_id).order_by(Chapter.order_index)
     )
-    return [_chapter_out(c) for c in result.scalars().all()]
+    return [_chapter_out(c, omit_content=omit_content) for c in result.scalars().all()]
 
 
 @router.get("/chapters/{chapter_id}", response_model=ChapterOut)
@@ -902,14 +903,17 @@ def _generation_run_out(run: GenerationRun) -> GenerationRunOut:
     )
 
 
-def _chapter_out(ch: Chapter) -> ChapterOut:
+def _chapter_out(ch: Chapter, *, omit_content: bool = False) -> ChapterOut:
+    raw_content = ch.content or ""
+    has_content = bool(raw_content.strip())
     return ChapterOut(
         id=ch.id,
         book_id=ch.book_id,
         volume_id=ch.volume_id,
         order_index=ch.order_index,
         title=ch.title,
-        content=ch.content,
+        content="" if omit_content else raw_content,
+        has_content=has_content,
         outline_snapshot=ch.outline_snapshot or {},
         generation_meta=ch.generation_meta or {},
         status=ch.status,

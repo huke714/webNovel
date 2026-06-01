@@ -36,6 +36,16 @@ def chapter_plain(ch: Chapter) -> str:
     return html_to_plain(ch.content or "")
 
 
+def chapter_display_title(ch: Chapter) -> str:
+    prefix = f"第{ch.order_index}章"
+    title = (ch.title or "").strip()
+    if not title:
+        return prefix
+    if re.match(r"^第\s*[0-9一二三四五六七八九十百千万零〇两]+\s*章", title):
+        return title
+    return f"{prefix} {title}"
+
+
 def build_txt(book: Book, chapters: list[Chapter]) -> bytes:
     lines = [book.title, "=" * min(len(book.title), 40), ""]
     if book.logline:
@@ -44,7 +54,7 @@ def build_txt(book: Book, chapters: list[Chapter]) -> bytes:
         body = chapter_plain(ch)
         if not body:
             continue
-        title = ch.title or f"第{ch.order_index}章"
+        title = chapter_display_title(ch)
         lines.extend([title, "-" * min(len(title), 40), body, ""])
     return "\n".join(lines).encode("utf-8")
 
@@ -57,7 +67,7 @@ def build_md(book: Book, chapters: list[Chapter]) -> bytes:
         body = chapter_plain(ch)
         if not body:
             continue
-        title = ch.title or f"第{ch.order_index}章"
+        title = chapter_display_title(ch)
         lines.extend([f"## {title}", "", body, ""])
     return "\n".join(lines).encode("utf-8")
 
@@ -73,7 +83,7 @@ def build_docx(book: Book, chapters: list[Chapter]) -> bytes:
         body = chapter_plain(ch)
         if not body:
             continue
-        title = ch.title or f"第{ch.order_index}章"
+        title = chapter_display_title(ch)
         doc.add_heading(title, level=1)
         for para in body.split("\n\n"):
             p = para.strip()
@@ -85,7 +95,7 @@ def build_docx(book: Book, chapters: list[Chapter]) -> bytes:
 
 
 def chapter_export_basename(book: Book, chapter: Chapter) -> str:
-    ch_title = (chapter.title or "").strip() or f"第{chapter.order_index}章"
+    ch_title = chapter_display_title(chapter)
     book_part = safe_export_basename(book.title)
     ch_part = safe_export_basename(ch_title)
     return f"{book_part}_{ch_part}"[:120] or "chapter"

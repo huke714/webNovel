@@ -29,20 +29,78 @@ type Props = {
 
 type ViewKey = "runtime" | "characters" | "timeline" | "arcs" | "plans" | "foreshadow" | "gate" | "mutation" | "events" | "audit";
 
-const VIEW_LABEL: Record<ViewKey, string> = {
-  runtime: "运行时",
-  characters: "人物/关系",
-  timeline: "时间线",
-  arcs: "剧情弧",
-  plans: "Scene/Beat",
-  foreshadow: "伏笔图谱",
-  gate: "Gate",
-  mutation: "Mutation",
-  events: "事件日志",
-  audit: "生成审计",
+const VIEW_INFO: Record<ViewKey, { label: string; description: string }> = {
+  runtime: {
+    label: "运行状态",
+    description: "故事运行状态用于汇总当前章节进度、叙事位置和全局上下文。",
+  },
+  characters: {
+    label: "人物与关系",
+    description: "追踪人物状态、阵营变化和人物之间的关系走向。",
+  },
+  timeline: {
+    label: "时间线",
+    description: "记录关键事件顺序，避免前后章节出现时间跳跃或因果断裂。",
+  },
+  arcs: {
+    label: "剧情弧",
+    description: "跟踪主线、支线和阶段目标的推进情况。",
+  },
+  plans: {
+    label: "场景与节拍",
+    description: "Scene 指章节场景单元，Beat 指关键推进点，用来约束本章生成顺序。",
+  },
+  foreshadow: {
+    label: "伏笔图谱",
+    description: "维护伏笔的埋设、推进和回收关系，减少遗忘线索。",
+  },
+  gate: {
+    label: "一致性门禁",
+    description: "Gate 是生成前检查，用于拦截人物、时间线、伏笔等高风险冲突。",
+  },
+  mutation: {
+    label: "状态变更",
+    description: "Mutation 是正文写回机制，用于从当前章提取人物、关系和时间线变化。",
+  },
+  events: {
+    label: "状态日志",
+    description: "按章节记录叙事状态的每次变更，方便回溯和审计。",
+  },
+  audit: {
+    label: "生成审计",
+    description: "查看一次 AI 生成使用的场景计划、节拍计划、记忆和伏笔注入情况。",
+  },
 };
 
 type MutationChange = { path: string; before: unknown; after: unknown };
+
+const STATUS_LABEL: Record<string, string> = {
+  applied: "已应用",
+  blocking: "已阻断",
+  completed: "已完成",
+  critical: "严重",
+  error: "错误",
+  failed: "失败",
+  generation_meta: "生成记录",
+  high: "高风险",
+  info: "提示",
+  low: "低风险",
+  medium: "中风险",
+  passed: "已通过",
+  pending: "待处理",
+  preview: "预览中",
+  running: "运行中",
+  skipped: "已跳过",
+  success: "成功",
+  warn: "警告",
+  warning: "警告",
+};
+
+function statusLabel(value?: string | null) {
+  if (!value) return "未运行";
+  const key = value.toLowerCase();
+  return STATUS_LABEL[key] || value;
+}
 
 function JsonBlock({ value, maxHeight = 420 }: { value: unknown; maxHeight?: number }) {
   return (
@@ -98,22 +156,14 @@ function MutationDiffSidebar({
   const status = mutationLog?.status || (mutationPreview ? "preview" : "generation_meta");
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 280px) 1fr", gap: "0.75rem" }}>
-      <aside
-        className="card ui-scroll"
-        style={{
-          padding: "0.65rem",
-          maxHeight: 420,
-          overflow: "auto",
-          background: "var(--bg)",
-        }}
-      >
-        <strong style={{ fontSize: "0.85rem" }}>字段级 Diff</strong>
+    <div className="narrative-diff-layout">
+      <aside className="card ui-scroll narrative-diff-sidebar">
+        <strong style={{ fontSize: "0.85rem" }}>字段差异</strong>
         <p style={{ fontSize: "0.76rem", color: "var(--muted)", margin: "0.35rem 0 0.5rem" }}>
-          变更 {Number(diff?.changed ?? changes.length)} 项 · {status}
+          变更 {Number(diff?.changed ?? changes.length)} 项 · {statusLabel(status)}
         </p>
         {changes.length === 0 ? (
-          <p style={{ fontSize: "0.8rem", color: "var(--muted)" }}>暂无字段差异。请先「预览 Mutation」。</p>
+          <p style={{ fontSize: "0.8rem", color: "var(--muted)" }}>暂无字段差异。请先「预览状态变更」。</p>
         ) : (
           <ul style={{ listStyle: "none", margin: 0, padding: 0, fontSize: "0.76rem" }}>
             {changes.map((row, i) => (
@@ -181,9 +231,9 @@ function EventsTimeline({ events }: { events: NarrativeStateEvent[] }) {
             style={{ marginLeft: "0.35rem" }}
           >
             <option value="">全部</option>
-            <option value="applied">applied</option>
-            <option value="preview">preview</option>
-            <option value="failed">failed</option>
+            <option value="applied">已应用</option>
+            <option value="preview">预览中</option>
+            <option value="failed">失败</option>
           </select>
         </label>
         <span style={{ fontSize: "0.78rem", color: "var(--muted)", alignSelf: "center" }}>
@@ -209,7 +259,7 @@ function EventsTimeline({ events }: { events: NarrativeStateEvent[] }) {
                   <td style={{ padding: "0.45rem" }}>第 {event.chapter_order || "—"} 章</td>
                   <td style={{ padding: "0.45rem" }}>{event.event_type}</td>
                   <td style={{ padding: "0.45rem" }}>
-                    <span style={{ color: event.active ? "var(--success)" : "var(--muted)" }}>{event.status}</span>
+                    <span style={{ color: event.active ? "var(--success)" : "var(--muted)" }}>{statusLabel(event.status)}</span>
                   </td>
                   <td style={{ padding: "0.45rem" }}>{Number(diff?.changed ?? 0)}</td>
                   <td style={{ padding: "0.45rem", color: "var(--muted)", fontSize: "0.74rem" }}>
@@ -296,7 +346,7 @@ function GenerationRunAuditPanel({ activeChapter }: { activeChapter: Chapter | n
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
         <input
           type="text"
-          placeholder="Generation Run ID（留空则取最近一次）"
+          placeholder="生成记录 ID（留空则取最近一次）"
           value={runIdInput}
           onChange={(e) => setRunIdInput(e.target.value)}
           style={{ flex: "1 1 220px", minWidth: 180, fontSize: "0.82rem" }}
@@ -309,7 +359,7 @@ function GenerationRunAuditPanel({ activeChapter }: { activeChapter: Chapter | n
       {run ? (
         <>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "0.5rem" }}>
-            <MetricCard label="状态" value={run.status} />
+            <MetricCard label="状态" value={statusLabel(run.status)} />
             <MetricCard label="记忆条数" value={run.retrieved_memory_ids.length} />
             <MetricCard label="注入伏笔" value={run.injected_foreshadowing.length} />
             <MetricCard label="模型" value={run.model_id || "—"} />
@@ -347,7 +397,7 @@ export function NarrativeStatePanel({ bookId, activeChapter, disabled, activeBtn
       const qs = activeChapter ? `?chapter_id=${activeChapter.id}` : "";
       setOverview(await api.get<NarrativeStateOverview>(`/books/${bookId}/narrative-state${qs}`));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Narrative State 加载失败");
+      setError(e instanceof Error ? e.message : "叙事状态加载失败");
     }
   }, [activeChapter, bookId]);
 
@@ -368,7 +418,7 @@ export function NarrativeStatePanel({ bookId, activeChapter, disabled, activeBtn
   const rebuildRuntime = () =>
     runBtn(
       "nse-rebuild",
-      "正在重建 Narrative State…",
+      "正在重建叙事状态…",
       async () => {
         const result = await api.post<NarrativeRebuildResult>(`/books/${bookId}/narrative-state/rebuild`);
         await load();
@@ -378,25 +428,25 @@ export function NarrativeStatePanel({ bookId, activeChapter, disabled, activeBtn
 
   const rebuildScene = () =>
     activeChapter
-      ? runBtn("nse-scene", "正在重规划 Scene…", async () => {
+      ? runBtn("nse-scene", "正在重规划章节场景…", async () => {
           const plan = await api.post<ScenePlan>(`/chapters/${activeChapter.id}/scene-plan/rebuild`);
           await load();
-          return `已生成 ${Array.isArray(plan.plan_data.scenes) ? plan.plan_data.scenes.length : 0} 个 Scene`;
+          return `已生成 ${Array.isArray(plan.plan_data.scenes) ? plan.plan_data.scenes.length : 0} 个章节场景`;
         })
       : undefined;
 
   const rebuildBeat = () =>
     activeChapter
-      ? runBtn("nse-beat", "正在重规划 Beat…", async () => {
+      ? runBtn("nse-beat", "正在重规划关键节拍…", async () => {
           const plan = await api.post<BeatPlan>(`/chapters/${activeChapter.id}/beat-plan/rebuild`);
           await load();
-          return `已生成 ${Array.isArray(plan.plan_data.beats) ? plan.plan_data.beats.length : 0} 个 Beat`;
+          return `已生成 ${Array.isArray(plan.plan_data.beats) ? plan.plan_data.beats.length : 0} 个关键节拍`;
         })
       : undefined;
 
   const gateRepair = () =>
     activeChapter
-      ? runBtn("nse-gate-repair", "正在一键修复 Gate（Scene + Beat + 再验）…", async () => {
+      ? runBtn("nse-gate-repair", "正在修复一致性问题（重规划场景、节拍并复查）…", async () => {
           await api.post<ScenePlan>(`/chapters/${activeChapter.id}/scene-plan/rebuild`);
           await api.post<BeatPlan>(`/chapters/${activeChapter.id}/beat-plan/rebuild`);
           const report = await api.post<ConsistencyGateReport>(
@@ -405,19 +455,19 @@ export function NarrativeStatePanel({ bookId, activeChapter, disabled, activeBtn
           await load();
           const issues = Array.isArray(report.report_data.issues) ? report.report_data.issues.length : 0;
           if (report.status === "blocking") {
-            return `重规划完成，但 Gate 仍有 ${issues} 项问题，请查看 Gate 视图`;
+            return `重规划完成，但一致性检查仍有 ${issues} 项问题，请查看「一致性门禁」`;
           }
-          return `Gate 已通过（${issues} 项提示），可以回到写作页重新生成`;
+          return `一致性检查已通过（${issues} 项提示），可以回到写作页重新生成`;
         })
       : undefined;
 
   const runGate = () =>
     activeChapter
-      ? runBtn("nse-gate", "正在执行生成前 Gate…", async () => {
+      ? runBtn("nse-gate", "正在执行生成前一致性检查…", async () => {
           const report = await api.post<ConsistencyGateReport>(`/chapters/${activeChapter.id}/consistency-gate/run`);
           await load();
           const issues = Array.isArray(report.report_data.issues) ? report.report_data.issues.length : 0;
-          return report.status === "blocking" ? `Gate 发现 ${issues} 个阻断/风险项` : `Gate 通过，发现 ${issues} 个提示项`;
+          return report.status === "blocking" ? `一致性检查发现 ${issues} 个阻断/风险项` : `一致性检查通过，发现 ${issues} 个提示项`;
         })
       : undefined;
 
@@ -430,7 +480,7 @@ export function NarrativeStatePanel({ bookId, activeChapter, disabled, activeBtn
           setMutationPreview(res.mutation);
           setView("mutation");
           await load();
-          return res.mutation.skipped ? String(res.mutation.skip_reason || "已跳过重复状态变更") : "状态变更已写回 Narrative State";
+          return res.mutation.skipped ? String(res.mutation.skip_reason || "已跳过重复状态变更") : "状态变更已写回叙事状态";
         })
       : undefined;
 
@@ -442,14 +492,14 @@ export function NarrativeStatePanel({ bookId, activeChapter, disabled, activeBtn
           );
           setMutationPreview(res.mutation);
           setView("mutation");
-          return "状态变更预览已生成，确认后可应用 Mutation";
+          return "状态变更预览已生成，确认后可应用到叙事状态";
         })
       : undefined;
 
   if (error) {
     return (
       <section className="card">
-        <h3 className="panel-title">Narrative State Engine</h3>
+        <h3 className="panel-title">叙事状态引擎</h3>
         <p style={{ color: "var(--danger)" }}>{error}</p>
         <BusyButton className="btn btn-primary" onClick={() => void load()}>
           重试
@@ -459,83 +509,123 @@ export function NarrativeStatePanel({ bookId, activeChapter, disabled, activeBtn
   }
 
   if (!overview) {
-    return <p style={{ color: "var(--muted)" }}>正在加载 Narrative State…</p>;
+    return <p style={{ color: "var(--muted)" }}>正在加载叙事状态…</p>;
   }
 
+  const selectedView = VIEW_INFO[view];
+
   return (
-    <div style={{ display: "grid", gap: "1rem" }}>
-      <section className="card">
-        <h3 className="panel-title">Narrative State Engine</h3>
+    <div className="narrative-state-panel">
+      <section className="card narrative-hero-card">
+        <p className="panel-kicker">高级状态中枢</p>
+        <h3 className="panel-title">叙事状态引擎</h3>
         <p className="panel-subtitle">
-          以 Story Runtime State 为核心，串联人物状态机、关系图、时间线、剧情弧、伏笔图谱、Scene/Beat 和生成前 Gate。
+          以“故事运行状态”为核心，串联人物、关系、时间线、剧情弧、伏笔和生成前检查，帮助 AI 长篇创作保持前后一致。
         </p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "0.75rem" }}>
-          <BusyButton className="btn btn-primary" busy={activeBtn === "nse-rebuild"} disabled={disabled} onClick={rebuildRuntime}>
-            重建运行时
-          </BusyButton>
-          <BusyButton className="btn btn-ghost" busy={activeBtn === "nse-scene"} disabled={disabled || !activeChapter} onClick={rebuildScene}>
-            重规划 Scene
-          </BusyButton>
-          <BusyButton className="btn btn-ghost" busy={activeBtn === "nse-beat"} disabled={disabled || !activeChapter} onClick={rebuildBeat}>
-            重规划 Beat
-          </BusyButton>
-          <BusyButton
-            className="btn btn-ghost"
-            busy={activeBtn === "nse-gate-repair"}
-            disabled={disabled || !activeChapter}
-            onClick={gateRepair}
-            title="依次重规划 Scene、Beat 并重新运行 Gate"
-          >
-            Gate 一键修复
-          </BusyButton>
-          <BusyButton className="btn btn-ghost" busy={activeBtn === "nse-gate"} disabled={disabled || !activeChapter} onClick={runGate}>
-            运行 Gate
-          </BusyButton>
-          <BusyButton
-            className="btn btn-ghost"
-            busy={activeBtn === "nse-mutation-preview"}
-            disabled={disabled || !activeChapter || !(activeChapter.content || "").trim()}
-            onClick={previewMutation}
-          >
-            预览 Mutation
-          </BusyButton>
-          <BusyButton
-            className="btn btn-ghost"
-            busy={activeBtn === "nse-mutation"}
-            disabled={disabled || !activeChapter || !(activeChapter.content || "").trim()}
-            onClick={applyMutation}
-          >
-            应用 Mutation
-          </BusyButton>
+
+        <div className="narrative-term-grid">
+          <div>
+            <strong>场景/节拍</strong>
+            <span>Scene 是章节场景单元，Beat 是关键推进点。</span>
+          </div>
+          <div>
+            <strong>一致性门禁</strong>
+            <span>Gate 用于生成前拦截人物、时间线和伏笔冲突。</span>
+          </div>
+          <div>
+            <strong>状态变更</strong>
+            <span>Mutation 用于把正文变化写回长期叙事状态。</span>
+          </div>
+        </div>
+
+        <div className="narrative-action-groups">
+          <div className="narrative-action-group narrative-action-group--primary">
+            <p>全书状态</p>
+            <BusyButton className="btn btn-primary" busy={activeBtn === "nse-rebuild"} disabled={disabled} onClick={rebuildRuntime}>
+              重建全书状态
+            </BusyButton>
+          </div>
+
+          <div className="narrative-action-group">
+            <p>本章规划</p>
+            <BusyButton className="btn btn-ghost" busy={activeBtn === "nse-scene"} disabled={disabled || !activeChapter} onClick={rebuildScene}>
+              重规划场景
+            </BusyButton>
+            <BusyButton className="btn btn-ghost" busy={activeBtn === "nse-beat"} disabled={disabled || !activeChapter} onClick={rebuildBeat}>
+              重规划节拍
+            </BusyButton>
+          </div>
+
+          <div className="narrative-action-group">
+            <p>一致性检查</p>
+            <BusyButton
+              className="btn btn-ghost"
+              busy={activeBtn === "nse-gate-repair"}
+              disabled={disabled || !activeChapter}
+              onClick={gateRepair}
+              title="依次重规划场景、节拍并重新运行一致性门禁"
+            >
+              一键修复一致性
+            </BusyButton>
+            <BusyButton className="btn btn-ghost" busy={activeBtn === "nse-gate"} disabled={disabled || !activeChapter} onClick={runGate}>
+              运行一致性检查
+            </BusyButton>
+          </div>
+
+          <div className="narrative-action-group">
+            <p>状态写回</p>
+            <BusyButton
+              className="btn btn-ghost"
+              busy={activeBtn === "nse-mutation-preview"}
+              disabled={disabled || !activeChapter || !(activeChapter.content || "").trim()}
+              onClick={previewMutation}
+            >
+              预览状态变更
+            </BusyButton>
+            <BusyButton
+              className="btn btn-ghost"
+              busy={activeBtn === "nse-mutation"}
+              disabled={disabled || !activeChapter || !(activeChapter.content || "").trim()}
+              onClick={applyMutation}
+            >
+              应用状态变更
+            </BusyButton>
+          </div>
         </div>
         {gateBlocking && activeChapter ? (
-          <p style={{ marginTop: "0.65rem", fontSize: "0.82rem", color: "var(--warn)" }}>
-            当前章 Gate 为阻断状态，可使用「Gate 一键修复」后回到写作页重新生成。
+          <p className="narrative-warning">
+            当前章的一致性门禁为阻断状态，可使用「一键修复一致性」后回到写作页重新生成。
           </p>
         ) : null}
       </section>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "0.75rem" }}>
+      <div className="narrative-metric-grid">
         <MetricCard label="角色状态机" value={overview.character_machines.length} />
         <MetricCard label="关系状态" value={overview.relationship_states.length} />
         <MetricCard label="剧情弧" value={overview.arc_states.length} />
-        <MetricCard label="Gate 状态" value={overview.latest_consistency_report?.status || "未运行"} />
+        <MetricCard label="一致性状态" value={statusLabel(overview.latest_consistency_report?.status)} />
         <MetricCard label="状态事件" value={overview.recent_events.length} />
       </div>
 
       <section className="card">
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.75rem" }}>
-          {(Object.keys(VIEW_LABEL) as ViewKey[]).map((key) => (
+        <div className="narrative-tabs">
+          {(Object.keys(VIEW_INFO) as ViewKey[]).map((key) => (
             <button
               key={key}
               type="button"
               className={`btn btn-ghost${view === key ? " is-active" : ""}`}
               style={view === key ? { borderColor: "var(--accent)" } : undefined}
+              title={VIEW_INFO[key].description}
               onClick={() => setView(key)}
             >
-              {VIEW_LABEL[key]}
+              {VIEW_INFO[key].label}
             </button>
           ))}
+        </div>
+
+        <div className="narrative-view-head">
+          <h4>{selectedView.label}</h4>
+          <p>{selectedView.description}</p>
         </div>
 
         {view === "runtime" && <JsonBlock value={overview.runtime.state_data} />}
@@ -554,13 +644,13 @@ export function NarrativeStatePanel({ bookId, activeChapter, disabled, activeBtn
               <ul style={{ paddingLeft: "1.1rem", fontSize: "0.85rem" }}>
                 {gateIssues.map((issue, index) => (
                   <li key={index}>
-                    <strong>{String((issue as Record<string, unknown>).severity || "info")}</strong> ·{" "}
+                    <strong>{statusLabel(String((issue as Record<string, unknown>).severity || "info"))}</strong> ·{" "}
                     {String((issue as Record<string, unknown>).message || "")}
                   </li>
                 ))}
               </ul>
             ) : (
-              <p style={{ color: "var(--muted)" }}>暂无 Gate 问题。</p>
+              <p style={{ color: "var(--muted)" }}>暂无一致性门禁问题。</p>
             )}
             <JsonBlock value={overview.latest_consistency_report?.report_data || {}} maxHeight={300} />
           </div>

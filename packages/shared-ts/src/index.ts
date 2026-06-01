@@ -316,6 +316,7 @@ export type Chapter = {
   order_index: number;
   title: string;
   content: string;
+  has_content?: boolean;
   outline_snapshot: ChapterOutlineSnapshot;
   generation_meta: ChapterGenerationMeta;
   status: string;

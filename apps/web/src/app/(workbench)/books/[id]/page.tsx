@@ -1,28 +1,45 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import type { Chapter } from "@webnovel/shared";
 import { api, patchChapter } from "@/lib/api";
+import { chapterHasContent, chapterNeedsContentHydration } from "@/lib/chapterContent";
 import { useBookWorkspace } from "@/lib/useBookWorkspace";
 import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/ActionStatus";
 import { ChapterNavigator, chapterLabel } from "@/components/ChapterNavigator";
 import { ChapterOutlineRefPanel } from "@/components/ChapterOutlineRefPanel";
 import { SlidePane } from "@/components/panels/SlidePane";
-import { ChapterHealthPane } from "@/components/panels/ChapterHealthPane";
-import { ForeshadowPane } from "@/components/panels/ForeshadowPane";
-import { NarrativePane } from "@/components/panels/NarrativePane";
 import { WorkbenchShell, type WorkbenchExportProps } from "@/components/workbench/WorkbenchShell";
+import { HeroSplash } from "@/components/HeroSplash";
 import { WritingCanvas } from "@/components/writing/WritingCanvas";
 import type { PolishLevel } from "@/components/writing/FloatingToolbar";
 import { IconRail, type IconRailPane } from "@/components/writing/IconRail";
 import { CopilotBar } from "@/components/writing/CopilotBar";
-import { BookOnboarding } from "@/components/onboarding/BookOnboarding";
 import { useAuth } from "@/components/AuthProvider";
 import { useCopilotStream, defaultCopilotInstruction } from "@/lib/useCopilotStream";
 import { useChapterHealth } from "@/lib/useChapterHealth";
 import { paneFromSearchParam, chapterIdFromSearchParam } from "@/lib/workbenchPanes";
+import { useBookChapterImport } from "@/lib/useBookChapterImport";
 import { storeWritingChapter } from "@/lib/writingSession";
+
+const BookOnboarding = dynamic(
+  () => import("@/components/onboarding/BookOnboarding").then((mod) => ({ default: mod.BookOnboarding })),
+  { ssr: false }
+);
+const ChapterHealthPane = dynamic(
+  () => import("@/components/panels/ChapterHealthPane").then((mod) => ({ default: mod.ChapterHealthPane })),
+  { ssr: false }
+);
+const ForeshadowPane = dynamic(
+  () => import("@/components/panels/ForeshadowPane").then((mod) => ({ default: mod.ForeshadowPane })),
+  { ssr: false }
+);
+const NarrativePane = dynamic(
+  () => import("@/components/panels/NarrativePane").then((mod) => ({ default: mod.NarrativePane })),
+  { ssr: false }
+);
 
 type Pane = IconRailPane | null;
 
@@ -53,13 +70,7 @@ function generationPhaseLabel(phase: "idle" | "streaming" | "postCheck", hasDraf
 
 export default function WritingWorkbenchPage() {
   return (
-    <Suspense
-      fallback={
-        <WorkbenchShell>
-          <p style={{ padding: "2rem", color: "var(--muted)" }}>加载写作台...</p>
-        </WorkbenchShell>
-      }
-    >
+    <Suspense fallback={<HeroSplash mode="loading" loadingHint="正在载入写作台…" />}>
       <WritingWorkbenchPageInner />
     </Suspense>
   );
@@ -70,7 +81,7 @@ function WritingWorkbenchPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
-  const { book, chapters, foreshadowings, loading, setChapters, setForeshadowings } = useBookWorkspace(id, Boolean(user));
+  const { book, chapters, foreshadowings, loading, refreshAll, setChapters, setForeshadowings } = useBookWorkspace(id, Boolean(user));
   const feedback = useActionFeedback();
   const [activeChapter, setActiveChapter] = useState<Chapter | null>(null);
   const [draftContent, setDraftContent] = useState("");
@@ -86,14 +97,14 @@ function WritingWorkbenchPageInner() {
   const syncOutlineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const sortedChapters = useMemo(() => [...chapters].sort((a, b) => a.order_index - b.order_index), [chapters]);
-  const generatedCount = chapters.filter((c) => (c.content || "").trim()).length;
+  const generatedCount = chapters.filter((c) => chapterHasContent(c)).length;
   const openForeshadowCount = foreshadowings.filter((f) => f.status === "open").length;
 
   const { health, checking, runHealthCheck } = useChapterHealth(activeChapter?.id, draftContent);
 
   const updateChapterCache = useCallback(
     (chapter: Chapter, content = chapter.content) => {
-      const next = { ...chapter, content };
+      const next = { ...chapter, content, has_content: Boolean((content || "").trim()) };
       setActiveChapter(next);
       if (next.id) storeWritingChapter(id, next.id);
       void setChapters((prev: Chapter[] | undefined) => (prev ?? []).map((row) => (row.id === next.id ? next : row)), {
@@ -101,6 +112,24 @@ function WritingWorkbenchPageInner() {
       });
     },
     [id, setChapters]
+  );
+
+  const renameChapter = useCallback(
+    async (title: string) => {
+      if (!activeChapter) return;
+      try {
+        const updated = await patchChapter(activeChapter.id, { title });
+        const next = { ...activeChapter, title: updated.title };
+        setActiveChapter(next);
+        void setChapters((prev: Chapter[] | undefined) =>
+          (prev ?? []).map((row) => (row.id === next.id ? { ...row, title: updated.title } : row)),
+          { revalidate: false }
+        );
+      } catch {
+        feedback.setStatus({ phase: "error", message: "章节标题保存失败" });
+      }
+    },
+    [activeChapter, feedback, setChapters]
   );
 
   const copilot = useCopilotStream({
@@ -136,7 +165,7 @@ function WritingWorkbenchPageInner() {
     const stored = typeof window !== "undefined" ? localStorage.getItem(`webnovel-writing-chapter:${id}`) : null;
     const fromUrl = chapterIdFromSearchParam(searchParams.get("chapter"));
     const preferredId = fromUrl || stored;
-    const fallback = sortedChapters.find((c) => (c.content || "").trim()) || sortedChapters[0] || null;
+    const fallback = sortedChapters.find((c) => chapterHasContent(c)) || sortedChapters[0] || null;
     if (!activeChapter) {
       const pick = preferredId ? sortedChapters.find((c) => c.id === preferredId) || fallback : fallback;
       setActiveChapter(pick);
@@ -156,6 +185,23 @@ function WritingWorkbenchPageInner() {
   useEffect(() => {
     setDraftContent(activeChapter?.content || "");
   }, [activeChapter?.id, activeChapter?.content]);
+
+  useEffect(() => {
+    if (!activeChapter?.id || !chapterNeedsContentHydration(activeChapter)) return;
+    let cancelled = false;
+    void api
+      .get<Chapter>(`/chapters/${activeChapter.id}`)
+      .then((full) => {
+        if (cancelled) return;
+        updateChapterCache(full, full.content);
+      })
+      .catch(() => {
+        if (!cancelled) feedback.setStatus({ phase: "error", message: "章节正文加载失败" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChapter, feedback, updateChapterCache]);
 
   useEffect(() => {
     copilot.setInstruction("");
@@ -194,7 +240,7 @@ function WritingWorkbenchPageInner() {
           title: `第${sortedChapters.length + 1}章`,
           insert_after: insertAfter,
         });
-        const next = await api.get<Chapter[]>(`/books/${id}/chapters`);
+        const next = await api.get<Chapter[]>(`/books/${id}/chapters?omit_content=1`);
         await setChapters(next, { revalidate: false });
         const latest = [...next].sort((a, b) => b.order_index - a.order_index)[0] || null;
         setActiveChapter(latest);
@@ -238,19 +284,26 @@ function WritingWorkbenchPageInner() {
     copilot.run("continue", "", text);
   };
 
+  const exportChapterQuery = (format: "txt" | "md" | "docx", chapterIds?: string[]) => {
+    const params = new URLSearchParams({ format, only_generated: "true" });
+    chapterIds?.forEach((chapterId) => params.append("chapter_ids", chapterId));
+    return `/books/${id}/export?${params.toString()}`;
+  };
+
   const exportProps: WorkbenchExportProps = {
     generatedCount,
     chapterCount: chapters.length,
+    chapters,
     activeBtn: exportBtn,
     actionBusy: feedback.status?.phase === "loading",
-    onExport: (format) => {
+    onExport: (format, chapterIds) => {
       setExportBtn(`export-${format}`);
       void feedback
         .run(
           `正在导出正文 ${format.toUpperCase()}...`,
           async () => {
             await api.download(
-              `/books/${id}/export?format=${format}&only_generated=true`,
+              exportChapterQuery(format, chapterIds),
               `${book?.title || "book"}.${format}`
             );
           },
@@ -275,6 +328,15 @@ function WritingWorkbenchPageInner() {
     },
   };
 
+  const { importBtn, importChapters } = useBookChapterImport({
+    bookId: id,
+    onImported: () => void refreshAll(),
+    run: (loadingMessage, fn, successMessage) => feedback.run(loadingMessage, fn, successMessage),
+  });
+
+  const transferActiveBtn = exportBtn || importBtn;
+  const transferBusy = feedback.status?.phase === "loading";
+
   const healthHint =
     health && health.issueCount > 0
       ? `${health.blockingCount > 0 ? `${health.blockingCount} 项须修复` : `${health.issueCount} 项建议`}`
@@ -297,11 +359,7 @@ function WritingWorkbenchPageInner() {
   const openRailPane = (p: IconRailPane) => setPane((cur) => (cur === p ? null : p));
 
   if (loading || !book) {
-    return (
-      <WorkbenchShell>
-        <p style={{ padding: "2rem", color: "var(--muted)" }}>加载写作台...</p>
-      </WorkbenchShell>
-    );
+    return <HeroSplash mode="loading" loadingHint="正在载入写作台…" />;
   }
 
   return (
@@ -313,7 +371,17 @@ function WritingWorkbenchPageInner() {
       generating={copilot.generating}
       zenMode={zenMode}
       onZenModeChange={setZenMode}
-      exportProps={exportProps}
+      exportProps={{
+        ...exportProps,
+        activeBtn: transferActiveBtn,
+        actionBusy: transferBusy,
+      }}
+      importProps={{
+        chapterCount: chapters.length,
+        activeBtn: transferActiveBtn,
+        actionBusy: transferBusy,
+        onImport: importChapters,
+      }}
       onOpenHealth={() => setPane("health")}
       onOpenForeshadow={() => setPane("foreshadow")}
       onOpenNarrative={() => setPane("narrative")}
@@ -378,6 +446,7 @@ function WritingWorkbenchPageInner() {
                         streaming={copilot.generating}
                         zenMode={zenMode}
                         onChange={setDraftContent}
+                        onTitleChange={renameChapter}
                         onRewriteSelection={(text) => copilot.run("rewrite", text)}
                         onExpandSelection={(text) => copilot.run("expand", text)}
                         onPolishSelection={(level, text) => copilot.run("compress", text, `${polishInstruction(level)}\n\n选中片段：\n${text}`)}
@@ -491,7 +560,7 @@ function WritingWorkbenchPageInner() {
               disabled={copilot.generating || saving}
             />
           </SlidePane>
-          <SlidePane open={pane === "narrative"} title="叙事引擎" subtitle="高级：人物状态与时间线" onClose={() => setPane(null)}>
+          <SlidePane open={pane === "narrative"} title="叙事引擎" subtitle="人物、时间线与一致性检查" onClose={() => setPane(null)}>
             <NarrativePane bookId={id} activeChapter={activeChapter} disabled={copilot.generating || saving} />
           </SlidePane>
           <SlidePane open={pane === "context"} title="本章上下文" subtitle="大纲与前文承接" onClose={() => setPane(null)}>

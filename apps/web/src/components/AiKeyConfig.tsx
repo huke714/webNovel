@@ -22,6 +22,14 @@ type AiConfig = {
   hint: string;
 };
 
+type AiTestOut = {
+  ok: boolean;
+  provider: string;
+  model: string;
+  reply: string;
+  error: string;
+};
+
 const PROVIDER_LINKS: Record<string, string> = {
   deepseek: "https://platform.deepseek.com/",
   openai: "https://platform.openai.com/api-keys",
@@ -50,6 +58,7 @@ export function AiKeyConfig({ onSaved, embedded, onDraftKeysChange }: Props) {
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
+  const [testingProvider, setTestingProvider] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -122,6 +131,26 @@ export function AiKeyConfig({ onSaved, embedded, onDraftKeysChange }: Props) {
     }
   };
 
+  const testProvider = async (provider: ProviderConfig, draftKey: string) => {
+    setTestingProvider(provider.id);
+    setMessage(null);
+    try {
+      const result = await api.post<AiTestOut>("/ai/test", {
+        provider: provider.id,
+        api_key: draftKey.trim() || undefined,
+      });
+      if (result.ok) {
+        setMessage(`${provider.name} 连通成功：${result.model}${result.reply ? `，${result.reply}` : ""}`);
+      } else {
+        setMessage(`${provider.name} 连通失败：${result.error || "未知错误"}`);
+      }
+    } catch (e) {
+      setMessage(e instanceof Error ? `${provider.name} 连通失败：${e.message}` : `${provider.name} 连通失败`);
+    } finally {
+      setTestingProvider(null);
+    }
+  };
+
   const inner = (
     <>
       <div className="ai-panel-head">
@@ -135,6 +164,8 @@ export function AiKeyConfig({ onSaved, embedded, onDraftKeysChange }: Props) {
           {providers.map((p) => {
             const field = apiKeyField(p.id);
             const link = PROVIDER_LINKS[p.id];
+            const draftKey = inputs[field] || "";
+            const canTest = p.configured || Boolean(draftKey.trim());
             return (
               <article
                 key={p.id}
@@ -165,19 +196,30 @@ export function AiKeyConfig({ onSaved, embedded, onDraftKeysChange }: Props) {
                 {PROVIDER_HINTS[p.id] ? (
                   <p className="ai-provider-card-hint">{PROVIDER_HINTS[p.id]}</p>
                 ) : null}
-                {p.configured ? (
-                  <div className="ai-provider-card-actions">
+                <div className="ai-provider-card-actions">
+                  <BusyButton
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: "0.72rem", padding: "0.2rem 0.45rem" }}
+                    disabled={saving || Boolean(testingProvider) || !canTest}
+                    busy={testingProvider === p.id}
+                    busyLabel="测试中…"
+                    onClick={() => testProvider(p, draftKey)}
+                  >
+                    测试连接
+                  </BusyButton>
+                  {p.configured ? (
                     <button
                       type="button"
                       className="btn btn-ghost"
                       style={{ fontSize: "0.72rem", padding: "0.2rem 0.45rem" }}
                       onClick={() => clearProvider(p.id)}
-                      disabled={saving}
+                      disabled={saving || Boolean(testingProvider)}
                     >
                       清除 Key
                     </button>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
               </article>
             );
           })}
@@ -211,6 +253,7 @@ export function AiKeyConfig({ onSaved, embedded, onDraftKeysChange }: Props) {
                 }
               : null) as ActionStatusState
         }
+        onDismiss={() => setMessage(null)}
       />
     </>
   );

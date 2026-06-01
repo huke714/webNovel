@@ -356,6 +356,7 @@ class ChapterOut(BaseModel):
     order_index: int
     title: str
     content: str
+    has_content: bool = False
     outline_snapshot: ChapterOutlineSnapshot = Field(default_factory=ChapterOutlineSnapshot)
     generation_meta: ChapterGenerationMeta = Field(default_factory=ChapterGenerationMeta)
     status: str
@@ -1232,3 +1233,11 @@ class BookMemberAssign(BaseModel):
 class ExportRequest(BaseModel):
     book_id: UUID
     format: str = "txt"  # txt | md | docx
+
+
+class ChapterImportOut(BaseModel):
+    message: str
+    imported: int
+    skipped: int = 0
+    mode: str
+    chapter_ids: list[UUID] = Field(default_factory=list)

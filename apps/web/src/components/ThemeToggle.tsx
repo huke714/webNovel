@@ -1,13 +1,6 @@
 "use client";
 
 import { useTheme } from "@/components/ThemeProvider";
-import type { ThemePreference } from "@/lib/theme";
-
-const OPTIONS: { value: ThemePreference; label: string; title: string }[] = [
-  { value: "light", label: "浅色", title: "浅色主题" },
-  { value: "dark", label: "深色", title: "深色主题" },
-  { value: "system", label: "系统", title: "跟随系统外观" },
-];
 
 type Props = {
   className?: string;
@@ -16,25 +9,27 @@ type Props = {
 
 export function ThemeToggle({ className = "", compact = false }: Props) {
   const { theme, setTheme } = useTheme();
+  const dark = theme === "dark";
+  const nextTheme = dark ? "light" : "dark";
 
   return (
-    <div
-      className={`theme-toggle${compact ? " theme-toggle--compact" : ""} ${className}`.trim()}
-      role="group"
-      aria-label="外观主题"
+    <button
+      type="button"
+      className={`theme-toggle${dark ? " theme-toggle--dark" : " theme-toggle--light"}${compact ? " theme-toggle--compact" : ""} ${className}`.trim()}
+      aria-label={dark ? "切换为浅色主题" : "切换为深色主题"}
+      aria-pressed={dark}
+      title={dark ? "当前为深色主题，点击切换浅色" : "当前为浅色主题，点击切换深色"}
+      onClick={() => setTheme(nextTheme)}
     >
-      {OPTIONS.map((opt) => (
-        <button
-          key={opt.value}
-          type="button"
-          className={`theme-toggle-btn${theme === opt.value ? " theme-toggle-btn--active" : ""}`}
-          aria-pressed={theme === opt.value}
-          title={opt.title}
-          onClick={() => setTheme(opt.value)}
-        >
-          {opt.label}
-        </button>
-      ))}
-    </div>
+      <span className="theme-toggle-track" aria-hidden="true">
+        <span className="theme-toggle-option theme-toggle-option--light">
+          <span className="theme-toggle-glyph theme-toggle-glyph--light" />
+        </span>
+        <span className="theme-toggle-thumb" />
+        <span className="theme-toggle-option theme-toggle-option--dark">
+          <span className="theme-toggle-glyph theme-toggle-glyph--dark" />
+        </span>
+      </span>
+    </button>
   );
 }

@@ -9,6 +9,8 @@ import { ActionStatusBar, BusyButton, useActionFeedback } from "@/components/Act
 import { CharacterGraphPanel } from "@/components/CharacterGraphPanel";
 import { WorkbenchShell } from "@/components/workbench/WorkbenchShell";
 import { readStoredWritingChapter } from "@/lib/writingSession";
+import { chapterHasContent } from "@/lib/chapterContent";
+import { useBookChapterImport } from "@/lib/useBookChapterImport";
 import { writingPagePath } from "@/lib/workbenchPanes";
 
 type BibleTab = "world" | "characters" | "style";
@@ -25,7 +27,7 @@ function BiblePageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
-  const { book, chapters, loading } = useBookWorkspace(id, Boolean(user));
+  const { book, chapters, loading, refreshAll } = useBookWorkspace(id, Boolean(user));
   const action = useActionFeedback();
   const [tab, setTab] = useState<BibleTab>("world");
   const [activeBtn, setActiveBtn] = useState<string | null>(null);
@@ -70,9 +72,10 @@ function BiblePageInner() {
       const found = chapters.find((c) => c.id === sessionChapterId);
       if (found) return found;
     }
-    return chapters.find((c) => (c.content || "").trim()) || chapters[0] || null;
+    return chapters.find((c) => chapterHasContent(c)) || chapters[0] || null;
   }, [chapters, sessionChapterId]);
 
+  const generatedCount = chapters.filter((chapter) => chapterHasContent(chapter)).length;
   const actionBusy = action.status?.phase === "loading";
   const worldReady = Boolean(
     eraBackground.trim() ||
@@ -101,6 +104,32 @@ function BiblePageInner() {
     }, "人物名册已更新");
   };
 
+  const exportChapterQuery = (format: "txt" | "md" | "docx", chapterIds?: string[]) => {
+    const params = new URLSearchParams({ format, only_generated: "true" });
+    chapterIds?.forEach((chapterId) => params.append("chapter_ids", chapterId));
+    return `/books/${id}/export?${params.toString()}`;
+  };
+
+  const exportBook = (format: "txt" | "md" | "docx", chapterIds?: string[]) =>
+    runBtn(`export-${format}`, `正在导出正文 ${format.toUpperCase()}...`, async () => {
+      await api.download(exportChapterQuery(format, chapterIds), `${book?.title || "book"}.${format}`);
+      return `已下载 ${chapterIds?.length || generatedCount} 章正文`;
+    });
+
+  const exportOutline = (format: "txt" | "md" | "docx") =>
+    runBtn(`export-outline-${format}`, `正在导出大纲 ${format.toUpperCase()}...`, async () => {
+      await api.download(`/books/${id}/export-outline?format=${format}`, `${book?.title || "book"}_outline.${format}`);
+      return "已下载目录大纲";
+    });
+
+  const { importBtn, importChapters } = useBookChapterImport({
+    bookId: id,
+    onImported: refreshAll,
+    run: runBtn,
+  });
+
+  const transferActiveBtn = activeBtn || importBtn;
+
   if (loading || !book) {
     return (
       <WorkbenchShell bookId={id}>
@@ -110,7 +139,25 @@ function BiblePageInner() {
   }
 
   return (
-    <WorkbenchShell bookId={id} bookTitle={book.title}>
+    <WorkbenchShell
+      bookId={id}
+      bookTitle={book.title}
+      exportProps={{
+        generatedCount,
+        chapterCount: chapters.length,
+        chapters,
+        activeBtn: transferActiveBtn,
+        actionBusy,
+        onExport: exportBook,
+        onExportOutline: exportOutline,
+      }}
+      importProps={{
+        chapterCount: chapters.length,
+        activeBtn: transferActiveBtn,
+        actionBusy,
+        onImport: importChapters,
+      }}
+    >
       <div className="workbench-page bible-page">
         <header className="workbench-page-header">
           <p className="panel-kicker">设定</p>
